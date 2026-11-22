@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Living cities · one prompt, fourteen models</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap"
+    />
+    <style>
+      /* Tokens mirror src/styles/global.css so the embed blends into a post. */
+      :root {
+        --bg: #f4f1ea;
+        --bg-2: #ebe6d9;
+        --rule: #c9c1ad;
+        --rule-soft: #ddd5c0;
+        --ink: #1a1814;
+        --ink-2: #4a463c;
+        --ink-3: #807865;
+        --accent: #1a5d3a;
+        --accent-soft: #1a5d3a18;
+        --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      [data-theme='dark'] {
+        --bg: #15140f;
+        --bg-2: #1c1b16;
+        --rule: #34322a;
+        --rule-soft: #25241d;
+        --ink: #e8e3d3;
+        --ink-2: #b8b09a;
+        --ink-3: #7a7460;
+        --accent: #6cc28b;
+        --accent-soft: #6cc28b1f;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+      html {
+        background: var(--bg);
+      }
+      body {
+        font-family: var(--mono);
+        font-size: 13px;
+        line-height: 1.5;
+        color: var(--ink);
+        -webkit-font-smoothing: antialiased;
+      }
+      /* Opened on its own (not embedded): give it the post column. */
+      html.standalone body {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 1.5rem 1rem 3rem;
+      }
+
+      .controls {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        margin-bottom: 0.6rem;
+      }
+      .search {
+        flex: 1;
+        min-width: 0;
+        font: inherit;
+        background: var(--bg-2);
+        border: 1px solid var(--rule);
+        color: var(--ink);
+        padding: 0.45rem 0.6rem;
+        border-radius: 2px;
+        outline: none;
+        transition: border-color 120ms;
+      }
+      .search:focus {
+        border-color: var(--accent);
+      }
+      .search::placeholder {
+        color: var(--ink-3);
+      }
+      .sort {
+        display: flex;
+        align-items: center;
+        gap: 0.35rem;
+        font-size: 11.5px;
+        color: var(--ink-3);
+        white-space: nowrap;
+      }
+      .sort button {
+        font: inherit;
+        color: var(--ink-3);
+        background: none;
+        border: 0;
+        border-bottom: 1px solid transparent;
+        padding: 0;
+        cursor: pointer;
+      }
+      .sort button:hover {
+        color: var(--accent);
+      }
+      .sort button[aria-pressed='true'] {
+        color: var(--ink);
+        border-bottom-color: var(--accent);
+      }
+      .count {
+        font-size: 11.5px;
+        color: var(--ink-3);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+
+      .models {
+        list-style: none;
+        margin: 0 0 0.9rem;
+        padding: 0;
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+        gap: 6px;
+      }
+      .model {
+        display: block;
+        width: 100%;
+        text-align: left;
+        font: inherit;
+        color: var(--ink);
+        background: var(--bg-2);
+        border: 1px solid var(--rule-soft);
+        border-radius: 2px;
+        padding: 0.4rem 0.55rem 0.45rem;
+        cursor: pointer;
+        transition:
+          border-color 120ms,
+          background 120ms;
+      }
+      .model:hover {
+        border-color: var(--rule);
+      }
+      .model:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+      }
+      .model[aria-pressed='true'] {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+      }
+      .model .name {
+        display: block;
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .model[aria-pressed='true'] .name {
+        color: var(--accent);
+      }
+      .model .meta {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.5rem;
+        font-size: 11px;
+        color: var(--ink-3);
+        font-variant-numeric: tabular-nums;
+      }
+      .model .bar {
+        display: block;
+        height: 2px;
+        margin-top: 0.35rem;
+        background: var(--rule-soft);
+      }
+      .model .bar i {
+        display: block;
+        height: 100%;
+        background: var(--accent);
+        opacity: 0.7;
+      }
+      .empty {
+        margin: 0 0 0.9rem;
+        color: var(--ink-3);
+      }
+
+      .caption {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0.2rem 0.9rem;
+        padding: 0.45rem 0.6rem;
+        border: 1px solid var(--rule);
+        border-bottom: 0;
+        border-radius: 2px 2px 0 0;
+        background: var(--bg-2);
+        font-size: 12px;
+      }
+      .caption .who {
+        font-weight: 600;
+      }
+      .caption .town {
+        color: var(--ink-2);
+      }
+      .caption .facts {
+        color: var(--ink-3);
+        font-variant-numeric: tabular-nums;
+      }
+      .caption .actions {
+        margin-left: auto;
+        display: flex;
+        gap: 0.9rem;
+      }
+      .caption a,
+      .caption button {
+        font: inherit;
+        color: var(--ink-2);
+        background: none;
+        border: 0;
+        border-bottom: 1px solid transparent;
+        padding: 0;
+        cursor: pointer;
+        text-decoration: none;
+      }
+      .caption a:hover,
+      .caption button:hover {
+        color: var(--accent);
+        border-bottom-color: var(--accent);
+      }
+
+      .stage {
+        position: relative;
+        overflow: hidden;
+        border: 1px solid var(--rule);
+        border-radius: 0 0 2px 2px;
+        background: #111;
+        height: 450px;
+      }
+      .stage iframe {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 800px;
+        height: 600px;
+        border: 0;
+        transform-origin: 0 0;
+        background: #111;
+      }
+
+      .note {
+        margin: 0.6rem 0 0;
+        font-size: 11.5px;
+        color: var(--ink-3);
+      }
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="controls">
+      <label class="sr" for="q">Filter models</label>
+      <input
+        class="search"
+        id="q"
+        type="search"
+        placeholder='filter models… (try "gem 4" or "opus")'
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <span class="sort" role="group" aria-label="sort order">
+        sort
+        <button type="button" data-sort="vendor" aria-pressed="true">vendor</button>
+        <button type="button" data-sort="time" aria-pressed="false">time</button>
+      </span>
+      <span class="count" id="count" aria-live="polite"></span>
+    </div>
+
+    <ul class="models" id="models"></ul>
+    <p class="empty" id="empty" hidden>no model matches that filter.</p>
+
+    <div class="caption">
+      <span class="who" id="who"></span>
+      <span class="town" id="town"></span>
+      <span class="facts" id="facts"></span>
+      <span class="actions">
+        <button type="button" id="restart">restart</button>
+        <a id="open" href="#" target="_blank" rel="noopener">open full size ↗</a>
+      </span>
+    </div>
+    <div class="stage" id="stage">
+      <iframe id="sim" title="City simulation" loading="lazy"></iframe>
+    </div>
+
+    <p class="note">
+      Time is from sending the prompt to the model's final reply, in a single session. The four
+      Claude models ran in Claude Code, the rest in GitHub Copilot CLI. Grok 4.7 was also run but
+      produced no page: its replies kept failing with server errors and it was stopped after 48
+      minutes.
+    </p>
+
+    <script>
+      // secs: prompt → final reply. kb: size of the generated HTML file.
+      const MODELS = [
+        {
+          id: 'fable5.2',
+          name: 'Claude Fable 5.2',
+          vendor: 'Anthropic',
+          via: 'Claude Code',
+          town: 'Willowmere',
+          secs: 1220,
+          kb: 73,
+        },
+        {
+          id: 'opus5.5',
+          name: 'Claude Opus 5.5',
+          vendor: 'Anthropic',
+          via: 'Claude Code',
+          town: 'Elderford',
+          secs: 2514,
+          kb: 134,
+        },
+        {
+          id: 'sonnet5.5',
+          name: 'Claude Sonnet 5.5',
+          vendor: 'Anthropic',
+          via: 'Claude Code',
+          town: '',
+          secs: 764,
+          kb: 58,
+        },
+        {
+          id: 'haiku5.5',
+          name: 'Claude Haiku 5.5',
+          vendor: 'Anthropic',
+          via: 'Claude Code',
+          town: 'Hollowmere',
+          secs: 427,
+          kb: 31,
+        },
+        {
+          id: 'gpt6.2-astra',
+          name: 'GPT-6.2 Astra',
+          vendor: 'OpenAI',
+          via: 'Copilot CLI',
+          town: 'Fernwick',
+          secs: 184,
+          kb: 22,
+        },
+        {
+          id: 'gpt6.2-sol',
+          name: 'GPT-6.2 Sol',
+          vendor: 'OpenAI',
+          via: 'Copilot CLI',
+          town: 'Aldermere',
+          secs: 163,
+          kb: 28,
+        },
+        {
+          id: 'gpt6.1-terra',
+          name: 'GPT-6.1 Terra',
+          vendor: 'OpenAI',
+          via: 'Copilot CLI',
+          town: 'Little Riverbend',
+          secs: 245,
+          kb: 19,
+        },
+        {
+          id: 'gpt6-luna',
+          name: 'GPT-6 Luna',
+          vendor: 'OpenAI',
+          via: 'Copilot CLI',
+          town: 'Meadowglen',
+          secs: 182,
+          kb: 28,
+        },
+        {
+          id: 'gemini4-argon',
+          name: 'Gemini 4 Argon',
+          vendor: 'Google',
+          via: 'Copilot CLI',
+          town: 'Oakhaven',
+          secs: 583,
+          kb: 85,
+        },
+        {
+          id: 'gemini4-carbon',
+          name: 'Gemini 4 Carbon',
+          vendor: 'Google',
+          via: 'Copilot CLI',
+          town: 'Willowbrook',
+          secs: 1062,
+          kb: 116,
+        },
+        {
+          id: 'gemini4-neon',
+          name: 'Gemini 4 Neon',
+          vendor: 'Google',
+          via: 'Copilot CLI',
+          town: 'Alderbrook',
+          secs: 439,
+          kb: 82,
+        },
+        {
+          id: 'gemini4-hydrogen',
+          name: 'Gemini 4 Hydrogen',
+          vendor: 'Google',
+          via: 'Copilot CLI',
+          town: 'Willowbrook',
+          secs: 210,
+          kb: 62,
+        },
+        {
+          id: 'mai-code2',
+          name: 'MAI Code 2',
+          vendor: 'Microsoft',
+          via: 'Copilot CLI',
+          town: 'Willowbrook',
+          secs: 186,
+          kb: 27,
+        },
+        {
+          id: 'mai-code2-flash',
+          name: 'MAI Code 2 Flash',
+          vendor: 'Microsoft',
+          via: 'Copilot CLI',
+          town: '',
+          secs: 115,
+          kb: 17,
+        },
+      ];
+      const MAX_SECS = Math.max(...MODELS.map((m) => m.secs));
+      const fmtTime = (s) => `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+
+      // ── theme: follow the host page when embedded, else the saved choice ──
+      const root = document.documentElement;
+      let host = null;
+      try {
+        if (window.parent !== window) host = window.parent.document.documentElement;
+      } catch {
+        /* cross-origin embed: fall through to the saved theme */
+      }
+      if (!host) root.classList.add('standalone');
+      function syncTheme() {
+        let theme = null;
+        if (host) theme = host.getAttribute('data-theme');
+        else {
+          try {
+            theme = localStorage.getItem('portfolio_theme');
+          } catch {
+            /* storage blocked */
+          }
+        }
+        if (theme) root.setAttribute('data-theme', theme);
+        else root.removeAttribute('data-theme');
+      }
+      syncTheme();
+      if (host) {
+        new MutationObserver(syncTheme).observe(host, {
+          attributes: true,
+          attributeFilter: ['data-theme'],
+        });
+        root.style.background = 'transparent';
+      }
+
+      // ── fuzzy matching: same rules as src/lib/fuzzy.ts ──
+      const BOUNDARY = /[^a-z0-9]/;
+      function matchTerm(term, text) {
+        let score = 0;
+        let prev = -1;
+        for (const ch of term) {
+          const pos = text.indexOf(ch, prev + 1);
+          if (pos === -1) return null;
+          if (pos === prev + 1 && prev !== -1) score += 3;
+          else if (pos === 0 || BOUNDARY.test(text[pos - 1])) score += 2;
+          else score += 1;
+          if (prev !== -1) score -= Math.min((pos - prev - 1) * 0.1, 1);
+          prev = pos;
+        }
+        return score;
+      }
+      function fuzzyScore(query, text) {
+        const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+        const hay = text.toLowerCase();
+        let score = 0;
+        for (const term of terms) {
+          const s = matchTerm(term, hay);
+          if (s === null) return null;
+          score += s;
+        }
+        return score;
+      }
+
+      // ── model list ──
+      const listEl = document.getElementById('models');
+      const emptyEl = document.getElementById('empty');
+      const countEl = document.getElementById('count');
+      const qEl = document.getElementById('q');
+      let sortBy = 'vendor';
+      let current = null;
+      let visible = [];
+
+      const buttons = new Map();
+      for (const m of MODELS) {
+        const li = document.createElement('li');
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'model';
+        b.setAttribute('aria-pressed', 'false');
+        const name = document.createElement('span');
+        name.className = 'name';
+        name.textContent = m.name;
+        const meta = document.createElement('span');
+        meta.className = 'meta';
+        const vendor = document.createElement('span');
+        vendor.textContent = m.vendor.toLowerCase();
+        const time = document.createElement('span');
+        time.textContent = fmtTime(m.secs);
+        meta.append(vendor, time);
+        const bar = document.createElement('span');
+        bar.className = 'bar';
+        const fill = document.createElement('i');
+        fill.style.width = `${Math.max(2, (m.secs / MAX_SECS) * 100)}%`;
+        bar.append(fill);
+        b.append(name, meta, bar);
+        b.title = `${m.name}: built in ${fmtTime(m.secs)}`;
+        b.addEventListener('click', () => select(m));
+        li.append(b);
+        buttons.set(m.id, { li, b });
+      }
+
+      function renderList() {
+        const query = qEl.value.trim();
+        let rows = MODELS.map((m, i) => ({
+          m,
+          i,
+          score: fuzzyScore(query, `${m.name} ${m.vendor} ${m.id}`),
+        })).filter((r) => r.score !== null);
+        if (query) rows.sort((a, b) => b.score - a.score || a.i - b.i);
+        else if (sortBy === 'time') rows.sort((a, b) => a.m.secs - b.m.secs);
+        visible = rows.map((r) => r.m);
+        listEl.replaceChildren(...visible.map((m) => buttons.get(m.id).li));
+        emptyEl.hidden = visible.length > 0;
+        countEl.textContent = `${visible.length}/${MODELS.length}`;
+        fitHost();
+      }
+      qEl.addEventListener('input', renderList);
+      qEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && visible.length) select(visible[0]);
+        if (e.key === 'Escape') {
+          qEl.value = '';
+          renderList();
+        }
+      });
+      for (const btn of document.querySelectorAll('.sort button')) {
+        btn.addEventListener('click', () => {
+          sortBy = btn.dataset.sort;
+          for (const other of document.querySelectorAll('.sort button')) {
+            other.setAttribute('aria-pressed', String(other === btn));
+          }
+          renderList();
+        });
+      }
+
+      // ── stage: one simulation at a time, scaled to the column width ──
+      const stage = document.getElementById('stage');
+      const sim = document.getElementById('sim');
+      const BASE_W = 800;
+      const BASE_H = 600;
+      let natural = { w: BASE_W, h: BASE_H };
+
+      function applyScale() {
+        const avail = stage.clientWidth;
+        const scale = Math.min(1, avail / natural.w);
+        sim.style.width = `${natural.w}px`;
+        sim.style.height = `${natural.h}px`;
+        sim.style.transform = `scale(${scale})`;
+        sim.style.left = `${Math.max(0, (avail - natural.w * scale) / 2)}px`;
+        stage.style.height = `${Math.ceil(natural.h * scale)}px`;
+        fitHost();
+      }
+
+      // Each simulation lays its page out differently around the 800x600 canvas,
+      // so measure what it actually needs instead of assuming a size.
+      function measure() {
+        let doc;
+        try {
+          doc = sim.contentDocument;
+        } catch {
+          return;
+        }
+        if (!doc || !doc.body) return;
+        sim.style.width = `${BASE_W}px`;
+        sim.style.height = `${BASE_H}px`;
+        const w = Math.min(
+          1400,
+          Math.max(BASE_W, doc.documentElement.scrollWidth, doc.body.scrollWidth),
+        );
+        sim.style.width = `${w}px`;
+        const h = Math.min(
+          1600,
+          Math.max(BASE_H, doc.documentElement.scrollHeight, doc.body.scrollHeight),
+        );
+        natural = { w, h };
+        applyScale();
+      }
+      let measureTimers = [];
+      sim.addEventListener('load', () => {
+        measureTimers.forEach(clearTimeout);
+        measure();
+        measureTimers = [250, 1200].map((ms) => setTimeout(measure, ms));
+      });
+      new ResizeObserver(applyScale).observe(stage);
+
+      function select(m, updateHash = true) {
+        current = m;
+        for (const [id, { b }] of buttons) b.setAttribute('aria-pressed', String(id === m.id));
+        document.getElementById('who').textContent = m.name;
+        document.getElementById('town').textContent = m.town ? `“${m.town}”` : '';
+        document.getElementById('facts').textContent = `${fmtTime(m.secs)} · ${m.kb} KB · ${m.via}`;
+        const src = `sims/${m.id}.html`;
+        document.getElementById('open').href = src;
+        sim.title = `City simulation built by ${m.name}`;
+        sim.src = src;
+        if (updateHash) {
+          try {
+            history.replaceState(null, '', `#${m.id}`);
+          } catch {
+            /* not allowed in this context */
+          }
+        }
+      }
+      document.getElementById('restart').addEventListener('click', () => {
+        if (current) sim.src = `sims/${current.id}.html`;
+      });
+
+      // When embedded same-origin, grow the host iframe to fit so nothing scrolls.
+      function fitHost() {
+        let frame = null;
+        try {
+          frame = window.frameElement;
+        } catch {
+          /* cross-origin */
+        }
+        if (frame)
+          frame.style.height = `${Math.ceil(document.body.getBoundingClientRect().height) + 2}px`;
+      }
+      new ResizeObserver(fitHost).observe(document.body);
+
+      renderList();
+      const wanted = decodeURIComponent(location.hash.slice(1));
+      select(MODELS.find((m) => m.id === wanted) || MODELS[0], false);
+    </script>
+  </body>
+</html>

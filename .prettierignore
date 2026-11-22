@@ -2,3 +2,4 @@ dist
 node_modules
 .astro
 coverage
+public/living-cities/sims

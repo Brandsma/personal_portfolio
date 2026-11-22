@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aldermere · A little town in motion</title>
+<style>
+  #aldermere { --ink:#282f26; --muted:#535e4d; --paper:#f7f3e8; --line:#ddd8c8; --green:#344a35; box-sizing:border-box; max-width:834px; margin:1rem auto; padding:16px; border:1px solid var(--line); border-radius:18px; background:var(--paper); color:var(--ink); font:14px/1.45 system-ui,sans-serif; }
+  #aldermere *, #aldermere *::before, #aldermere *::after { box-sizing:border-box; }
+  #aldermere .am-header, #aldermere .am-tools, #aldermere .am-foot { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px 16px; }
+  #aldermere .am-header { margin-bottom:13px; }
+  #aldermere .am-kicker, #aldermere .am-label { font:700 10px/1.3 system-ui,sans-serif; letter-spacing:.15em; text-transform:uppercase; color:var(--muted); }
+  #aldermere h2 { margin:2px 0 0; font:normal clamp(30px,6vw,44px)/1 Georgia,serif; letter-spacing:-.04em; color:var(--ink); }
+  #aldermere .am-stats { display:flex; gap:17px; }
+  #aldermere .am-stat { display:grid; gap:1px; text-align:right; }
+  #aldermere .am-stat strong { font-size:15px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  #aldermere .am-map { overflow:hidden; border:1px solid #61694e; border-radius:11px; background:#a6ad77; }
+  #aldermere canvas { display:block; width:100%; height:auto; aspect-ratio:4 / 3; }
+  #aldermere .am-tools { margin-top:11px; }
+  #aldermere .am-buttons { display:flex; flex-wrap:wrap; gap:6px; }
+  #aldermere button { appearance:none; margin:0; border:1px solid #ccc8b6; border-radius:7px; padding:6px 9px; background:#fffcf3; color:var(--ink); font:600 12px/1.4 system-ui,sans-serif; cursor:pointer; }
+  #aldermere button:hover:not(:disabled) { border-color:#728267; background:#e9ebdd; }
+  #aldermere button:focus-visible, #aldermere canvas:focus-visible { outline:2px solid #946229; outline-offset:-2px; }
+  #aldermere button:disabled { opacity:.48; cursor:default; }
+  #aldermere [data-action="pause"] { background:var(--green); border-color:var(--green); color:#fffdf4; min-width:66px; }
+  #aldermere [data-action="pause"]:hover { background:#465e46; color:white; }
+  #aldermere .am-foot { margin-top:11px; padding-top:10px; border-top:1px solid var(--line); align-items:baseline; gap:4px 13px; }
+  #aldermere .am-note { flex:1 1 275px; min-width:0; }
+  #aldermere .am-key { color:var(--muted); font-size:11px; }
+  #aldermere .am-key i { display:inline-block; width:7px; height:7px; border-radius:50%; margin:0 4px 0 9px; vertical-align:1px; }
+  #aldermere .am-key i:first-child { margin-left:0; }
+</style>
+</head>
+<body>
+<section id="aldermere" aria-labelledby="am-title">
+  <header class="am-header">
+    <div><div class="am-kicker">A little town in motion</div><h2 id="am-title">Aldermere</h2></div>
+    <div class="am-stats">
+      <div class="am-stat"><span class="am-label">Local time</span><strong data-stat="time">07:00 · Day 1</strong></div>
+      <div class="am-stat"><span class="am-label">Neighbors</span><strong data-stat="people">10</strong></div>
+      <div class="am-stat"><span class="am-label">Light</span><strong data-stat="sky">Dawn</strong></div>
+    </div>
+  </header>
+  <div class="am-map">
+    <canvas width="800" height="600" aria-label="Illustrated map of Aldermere. Select a resident or building on the map, or use the Follow button to meet a resident.">A living town on the banks of the Willow River.</canvas>
+  </div>
+  <div class="am-tools">
+    <div class="am-buttons" aria-label="Time controls">
+      <button type="button" data-action="pause">Pause</button>
+      <button type="button" data-action="step" disabled title="Advance one hour while paused">+1 hour</button>
+      <button type="button" data-action="speed" aria-label="Speed: 1 times">1×</button>
+      <button type="button" data-action="reset">Restart</button>
+    </div>
+    <button type="button" data-action="follow">Follow a neighbor</button>
+  </div>
+  <footer class="am-foot">
+    <div class="am-note"><span class="am-label" data-note="label">Town journal</span> <span data-note="text">Five cottages huddle on the west bank of the Willow.</span></div>
+    <div class="am-key" aria-label="Map legend"><i style="background:#be7555"></i>Homes<i style="background:#678588"></i>Workplaces<i style="background:#7d9257"></i>Gathering places</div>
+  </footer>
+</section>
+<script>
+(() => {
+  'use strict';
+  const root = document.getElementById('aldermere');
+  const canvas = root.querySelector('canvas');
+  const ctx = canvas.getContext('2d');
+  const W = 800, H = 600, T = 25, COLS = 32, ROWS = 24, SEED = 42;
+  const layer = () => Object.assign(document.createElement('canvas'), {width:W, height:H});
+  const landscape = layer(), town = layer();
+  const glow = Object.assign(document.createElement('canvas'), {width:32,height:32});
+  const gGlow=glow.getContext('2d'), gradient=gGlow.createRadialGradient(16,16,0,16,16,16);
+  gradient.addColorStop(0,'#fecd73'); gradient.addColorStop(1,'#fecd7300');
+  gGlow.fillStyle=gradient; gGlow.fillRect(0,0,32,32);
+  const button = name => root.querySelector(`[data-action="${name}"]`);
+  const stat = name => root.querySelector(`[data-stat="${name}"]`);
+  const noteLabel = root.querySelector('[data-note="label"]'), noteText = root.querySelector('[data-note="text"]');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi,v));
+  const lerp = (a,b,t) => a+(b-a)*t;
+  const smooth = t => t*t*(3-2*t);
+  const mod = (n,m) => ((n%m)+m)%m;
+  const hash = (x,y,s=0) => {
+    let n = Math.imul(x,374761393) ^ Math.imul(y,668265263) ^ Math.imul(SEED+s,1274126177);
+    n = Math.imul(n^(n>>>13),1597334677);
+    return ((n^(n>>>16))>>>0)/4294967296;
+  };
+  function noise(x,y,s) {
+    const i=Math.floor(x), j=Math.floor(y), u=smooth(x-i), v=smooth(y-j);
+    return lerp(lerp(hash(i,j,s),hash(i+1,j,s),u),lerp(hash(i,j+1,s),hash(i+1,j+1,s),u),v);
+  }
+  const field = (x,y,s) => .69*noise(x/155,y/155,s)+.23*noise(x/62,y/62,s+1)+.08*noise(x/23,y/23,s+2);
+  const index = (x,y) => y*COLS+x;
+  const xOf = i => i%COLS, yOf = i => Math.floor(i/COLS);
+  const point = i => [xOf(i)*T+T/2,yOf(i)*T+T/2];
+  const dirs = [[0,-1],[1,0],[0,1],[-1,0]];
+  function neighbors(i) {
+    const x=xOf(i), y=yOf(i);
+    return dirs.map(([dx,dy]) => {
+      const a=x+dx,b=y+dy;
+      return a>=0 && a<COLS && b>=0 && b<ROWS ? index(a,b) : -1;
+    });
+  }
+  const river = y => 603+42*Math.sin(y/112+.55)+19*Math.sin(y/51+.9)+44*(noise(7,y/140,17)-.5);
+  const width = y => 43+17*noise(2,y/85,19);
+  const bank = (x,y) => Math.abs(x-river(y))-width(y)/2;
+  const wet = Array.from({length:COLS*ROWS},(_,i) => {
+    const [x,y]=point(i);
+    return Math.min(bank(x,y-10),bank(x,y),bank(x,y+10))<10;
+  });
+  const box = (g,x,y,w,h,c) => { g.fillStyle=c; g.fillRect(x,y,w,h); };
+  function oval(g,x,y,rx,ry,c) {
+    g.beginPath(); g.ellipse(x,y,rx,ry,0,0,Math.PI*2); g.fillStyle=c; g.fill();
+  }
+  function shape(g,points,c) {
+    g.beginPath(); g.moveTo(...points[0]);
+    for (let i=1;i<points.length;i++) g.lineTo(...points[i]);
+    g.closePath(); g.fillStyle=c; g.fill();
+  }
+  function stroke(g,points,c,w=1) {
+    g.beginPath(); g.moveTo(...points[0]);
+    for (let i=1;i<points.length;i++) g.lineTo(...points[i]);
+    g.strokeStyle=c; g.lineWidth=w; g.stroke();
+  }
+  function tree(g,x,y,s,t) {
+    oval(g,x+3*s,y+1*s,7*s,3.2*s,'#495e392b');
+    box(g,x-.8*s,y-6*s,1.7*s,7*s,'#6f6240');
+    if(t<.28) {
+      shape(g,[[x,y-17*s],[x-6*s,y-3*s],[x+6*s,y-3*s]],'#426749');
+      shape(g,[[x,y-17*s],[x-6*s,y-3*s],[x,y-5*s]],'#648155');
+      stroke(g,[[x-4*s,y-8*s],[x,y-10*s]],'#849664',.8*s);
+    } else {
+      const c=t<.72 ? ['#55764b','#739057','#8ca46a'] : ['#7b8048','#a6a25d','#b7b06e'];
+      oval(g,x,y-7*s,6.1*s,5.6*s,c[0]); oval(g,x-2*s,y-9.3*s,4.3*s,4.3*s,c[1]);
+      oval(g,x+2*s,y-10.2*s,3*s,3.5*s,c[1]); oval(g,x-2*s,y-10.7*s,2*s,1*s,c[2]);
+    }
+  }
+  function drawLandscape() {
+    const g=landscape.getContext('2d');
+    for(let y=0;y<H;y+=4) for(let x=0;x<W;x+=4) {
+      const n=field(x,y,1), f=field(x,y,8), shore=Math.max(0,1-Math.abs(bank(x,y)-1)/11);
+      const r=lerp(130+n*55+f*7,192,shore*.67), gr=lerp(148+n*45,184,shore*.67);
+      box(g,x,y,4,4,`rgb(${r|0},${gr|0},${lerp(91+n*41,133,shore*.67)|0})`);
+    }
+    function ribbon(extra,c,left=1,right=1) {
+      const a=[],b=[];
+      for(let y=-4;y<=H+4;y+=4) {
+        const bend=(noise(3,y/26,29)-.5)*5;
+        a.push([river(y)-width(y)*.5*left-extra+bend,y]);
+        b.push([river(y)+width(y)*.5*right+extra+bend,y]);
+      }
+      shape(g,a.concat(b.reverse()),c);
+    }
+    ribbon(3,'#a6ad79'); ribbon(0,'#7da79a'); ribbon(-4,'#679b94',.9,1);
+    ribbon(-11,'#67968f',.84,1); ribbon(-16,'#60918a',.78,1);
+    for(let i=0;i<2900;i++) {
+      const x=hash(i,1,31)*W,y=hash(i,2,31)*H,d=bank(x,y),k=hash(i,3,31);
+      if(d<-4) {
+        if(k<.36) stroke(g,[[x,y],[x+2+k*8,y+.2]],'#c7ded039',.65);
+      } else if(d>3) {
+        const c=k<.35?'#667b4b49':k<.72?'#d8d59a72':'#faf0ad9e';
+        if(k>.86 && field(x,y,43)>.51) {
+          box(g,x,y,1,2,'#819455'); oval(g,x+.6,y,1,.8,k>.95?'#e8bd88':'#e9ddad');
+        } else stroke(g,[[x,y],[x+1+k,y-1-k]],c,.7);
+        if(d<8 && k<.23) stroke(g,[[x-1,y+2],[x,y-3],[x+1,y+1],[x+2,y-2]],'#607f52',.7);
+      }
+    }
+  }
+  drawLandscape();
+
+  const plans = [
+    [6,12,14,12],[10,9,10,15],
+    [6,9,10,9],[10,9,15,9],[14,12,19,12],[10,15,16,15],
+    [6,12,6,17],[15,9,15,6],[19,12,19,16],[16,15,16,19],
+    [15,6,20,6],[6,17,10,17],[19,16,21,16],[19,12,29,12],
+    [29,12,29,8],[29,12,29,17],[26,8,29,8],[10,17,10,20],
+    [19,16,19,19],[16,19,19,19],[27,17,29,17]
+  ].map(([x,y,a,b]) => {
+    const cells=[];
+    for(;;x+=Math.sign(a-x),y+=Math.sign(b-y)) {
+      cells.push(index(x,y));
+      if(x===a && y===b) return cells;
+    }
+  });
+  const reserved=new Set(plans.flat());
+  const types = {
+    home:['Cottage',0], bakery:['Bakery',6], farm:['Market garden',6], workshop:['Carpentry shop',7],
+    market:['Market hall',7], inn:['Riverside inn',7], library:['Reading room',6], park:['Village green',0],
+    orchard:['Orchard',6], mill:['Willow mill',7], square:['Market square',0]
+  };
+  const workTypes=['workshop','market','orchard','inn','library','mill','bakery','farm'];
+  const first=['Ada','Rowan','Milo','Nora','Kit','Ivy','Jules','Hazel','Mina','Theo','Eli','Alma','Finn','Rosa','Otis','Bea','Robin','Cleo','Silas','June','Ellis','May','Orla','Sam','Ari','Wren','Pip','Hugo','Oona','Tess','Luca','Nell'];
+  const last=['Vale','Reed','Fenn','Brook','Moss','Ash','Holt','Wren','Rowe','Dale','Sedge','Alder'];
+  const coats=['#ad534e','#426879','#e5bd66','#786088','#54806a','#e5dfc1','#994c73','#c17d48'];
+  const parks = b => b.kind==='park' || b.kind==='square';
+  let now, roads, lots, buildings, people, plan, journal, selected, followed, dirty, windows, lamps, changes;
+  let paused=motion.matches, speed=1, fraction=0, previous=null, inView=true, animation=null;
+  const stamp = () => Math.floor(now/24)+1;
+  const hour = () => mod(now,24);
+  function addRoad() {
+    if(plan>=plans.length) return false;
+    const cells=plans[plan++];
+    for(const i of cells) roads.add(i);
+    dirty=true;
+    return true;
+  }
+  function build(kind,x,y,frontage) {
+    const i=index(x,y);
+    const road=frontage ?? neighbors(i).find(j => roads.has(j));
+    const b={i,road,kind,name:types[kind][0],staff:[],residents:[],id:buildings.length};
+    if(kind==='home') b.name=`Cottage ${1+buildings.filter(k=>k.kind==='home').length}`;
+    lots.set(i,b); buildings.push(b); dirty=true;
+    return b;
+  }
+  function moveIn(home,job) {
+    const id=people.length,k=Math.floor(hash(id,8)*last.length);
+    const name=`${first[id%first.length]} ${last[(k+Math.floor(id/first.length))%last.length]}`;
+    const p={id,name,home,job,at:home,target:home,pos:point(home.i),trace:[],path:[],status:'At home',
+      report:7+Math.floor(hash(id,10)*3), shift:7+Math.floor(hash(id,11)*3), amble:hash(id,12)<.79};
+    home.residents.push(p); job.staff.push(p); people.push(p);
+  }
+  function reset() {
+    now=7; roads=new Set(); lots=new Map(); buildings=[]; people=[]; plan=0; changes=0;
+    journal='Five cottages huddle on the west bank of the Willow.';
+    selected=null; followed=-1; fraction=0; previous=null;
+    addRoad(); addRoad();
+    const bakery=build('bakery',9,11),farm=build('farm',13,13);
+    build('park',11,11);
+    const homes=[[7,11],[8,13],[9,10],[11,13],[12,11]].map(([x,y])=>build('home',x,y));
+    for(const home of homes) {
+      moveIn(home,bakery); moveIn(home,farm);
+    }
+    prepareHour();
+    updateUI();
+  }
+  function grow() {
+    if(buildings.length>=57) return;
+    if(changes>0 && changes%2===0 && plan<plans.length) {
+      const before=plan;
+      addRoad();
+      journal=plans[before].some(i=>wet[i]) ? 'A timber bridge opens across the Willow.' : 'The road crew laid a new stretch of lane.';
+      changes++;
+      return;
+    }
+    let kind;
+    const day=stamp(), spare=buildings.reduce((n,b)=>n+types[b.kind][1]-b.staff.length,0);
+    const social=buildings.filter(parks).length, homes=buildings.filter(b=>b.kind==='home').length;
+    if(spare<2 || (day===1 && hour()===17)) kind=workTypes[(buildings.filter(b=>types[b.kind][1]).length-2)%workTypes.length];
+    else if(homes>=social*5 && hash(now,52)<.72) kind=social%2?'square':'park';
+    else kind='home';
+    const options=[];
+    for(let i=0;i<COLS*ROWS;i++) {
+      const x=xOf(i),y=yOf(i);
+      if(x<2 || x>COLS-3 || y<2 || y>ROWS-3 || wet[i] || reserved.has(i) || lots.has(i)) continue;
+      const ns=neighbors(i), frontage=ns.find(j=>roads.has(j)&&!wet[j]);
+      if(frontage===undefined) continue;
+      const near=ns.reduce((n,j)=>n+(lots.has(j)?1:0),0);
+      const [px,py]=point(i), d=Math.abs(x-11)+Math.abs(y-12);
+      const riverBonus=kind==='inn'||kind==='mill' ? Math.max(0,3-bank(px,py)/30) : 0;
+      const eastBonus=plan>=14 && x>=26 ? 2.2 : 0;
+      options.push({i,frontage,score:hash(i,now,48)*2.6+near*.36-d*.15+riverBonus+eastBonus});
+    }
+    if(!options.length) {
+      if(addRoad()) { changes++; journal='The road crew is opening up more building plots.'; }
+      return;
+    }
+    options.sort((a,b)=>b.score-a.score || a.i-b.i);
+    const {i,frontage}=options[0], b=build(kind,xOf(i),yOf(i),frontage);
+    changes++;
+    if(kind==='home') {
+      for(let n=0;n<2;n++) {
+        const job=buildings.filter(j=>j.staff.length<types[j.kind][1]).sort((a,b)=>distance(i,a.i)-distance(i,b.i))[0];
+        moveIn(b,job);
+      }
+      journal=`Two new neighbors moved into ${b.name}.`;
+    } else {
+      journal=`${kind==='orchard'?'An':'A'} ${b.name.toLowerCase()} opened ${xOf(i)>=26?'on the east bank':'along the west-bank lanes'}.`;
+    }
+  }
+  const distance = (a,b) => Math.abs(xOf(a)-xOf(b))+Math.abs(yOf(a)-yOf(b));
+  function route(from,to) {
+    if(from===to) return [];
+    const queue=[from.road], prev=new Map([[from.road,-1]]);
+    for(let h=0;h<queue.length && !prev.has(to.road);h++) {
+      for(const n of neighbors(queue[h])) if(roads.has(n)&&!prev.has(n)) {
+        prev.set(n,queue[h]); queue.push(n);
+      }
+    }
+    if(!prev.has(to.road)) throw new Error('Aldermere road network is disconnected.');
+    const cells=[];
+    for(let n=to.road;n!==-1;n=prev.get(n)) cells.push(n);
+    return cells.reverse().concat(to.i).map(point);
+  }
+  function tick() {
+    now++;
+    if(hour()===10 || hour()===17) grow();
+    prepareHour();
+    updateUI();
+  }
+  function prepareHour() {
+    const h=hour();
+    const greens=buildings.filter(parks);
+    for(const p of people) {
+      const evening=p.report+p.shift+1;
+      const desired=h>=p.report && h<evening ? p.job
+        : p.amble && h>=evening && h<21 ? greens[(p.id+stamp())%greens.length] : p.home;
+      p.trace=[p.pos];
+      if(p.at && p.at!==desired) {
+        p.target=desired;
+        p.path=route(p.at,desired);
+        p.at=null;
+      }
+      if(p.path.length) {
+        const steps=p.path.splice(0,4);
+        p.trace.push(...steps);
+        p.pos=steps[steps.length-1];
+        if(!p.path.length) p.at=p.target;
+        p.status=`Walking to ${p.target===p.home?'their cottage':p.target.name.toLowerCase()}`;
+      } else {
+        p.status=p.at===p.job ? 'At work' : parks(p.at) ? 'Out for the evening' : h<6||h>=22 ? 'Asleep at home' : 'At home';
+      }
+    }
+  }
+
+  function roadPath(g,c,w) {
+    g.strokeStyle=c; g.fillStyle=c; g.lineWidth=w; g.lineCap='round'; g.lineJoin='round';
+    g.beginPath();
+    for(const i of roads) {
+      const [x,y]=point(i);
+      for(const j of neighbors(i)) if(j>i && roads.has(j)) {g.moveTo(x,y);g.lineTo(...point(j));}
+    }
+    g.stroke();
+  }
+  function buildingArt(g,b) {
+    const [x,y]=point(b.i), [rx,ry]=point(b.road), k=hash(b.i,14), kind=b.kind;
+    const ground=kind==='farm'?'#a3a166':parks(b)?'#aab781':'#bac08a';
+    oval(g,x,y+2,11.5,9.2,ground);
+    stroke(g,[[x,y],[x+(rx-x)*.55,y+(ry-y)*.55]],'#cab88a',2.5);
+    if(kind==='park' || kind==='square') {
+      oval(g,x,y+1,9.6,7,kind==='park'?'#c0bd8b':'#d3c398');
+      tree(g,x-7,y+1,.68,.43); tree(g,x+7,y-2,.59,.76);
+      oval(g,x+1,y+2,4,2.1,'#9a947b');
+      oval(g,x+1,y+1,3.4,1.5,'#83ada0');
+      box(g,x+.7,y-1,.7,2,'#dfd5ad');
+      stroke(g,[[x-4,y+6],[x+1,y+6]],'#8b6546',1.4);
+      lamps.push([x+8,y+6]);
+      return;
+    }
+    if(kind==='farm'||kind==='orchard') {
+      if(kind==='farm') {
+        box(g,x-9,y-7,18,14,'#85764c');
+        for(let row=-2;row<=2;row++) {
+          box(g,x-8,y+row*2.6-.5,16,1.1,row%2?'#c1ad69':'#91a55d');
+          for(let j=0;j<5;j++) oval(g,x-7+j*3.4,y+row*2.6,.8,.7,hash(j,row+b.i)>.6?'#d9aa68':'#66894e');
+        }
+        stroke(g,[[x-10,y+8],[x+1,y+8],[x+8,y+8]],'#d9c99b',1.1);
+        for(let j=-9;j<=8;j+=4) box(g,x+j,y+6,1,3,'#e4d3a5');
+      } else {
+        for(let j=0;j<6;j++) {
+          const a=x-7+(j%3)*6.5, v=y-2+Math.floor(j/3)*8;
+          tree(g,a,v,.41,.75); oval(g,a+1,v-3,.7,.65,'#bd6f55');
+        }
+      }
+      return;
+    }
+    const home=kind==='home', w=home?13+Math.floor(k*5):20, l=x-w/2,r=x+w/2;
+    const top=y-(home?8:10)-(k>.75?1:0), e=y+2, floor=y+(home?7:8);
+    const warm=[['#ac614a','#c97858','#dd9470'],['#a9754b','#c58c5b','#d9a46c'],['#90594b','#aa6b59','#cb8873']];
+    const cool=[['#54757b','#6d9192','#98b0a5'],['#5d717b','#788991','#a2aeb0'],['#5a7970','#709487','#9db09b']];
+    const [dark,light,ridge]=(home?warm:cool)[Math.floor(k*3)];
+    oval(g,x+2,floor-1,w*.63,4,'#49523a43');
+    box(g,l+1,e-.8,w-2,floor-e+1,'#e2c49a');
+    box(g,r-3,e,2,floor-e,'#c5a480');
+    shape(g,[[l-.8,e],[l+1,top+1],[x,top-1],[r-1,top+1],[r+.8,e]],dark);
+    shape(g,[[l-.8,e],[l+1,top+1],[x,top-1],[x,e]],light);
+    stroke(g,[[l+.3,e+.2],[r,e+.2]],'#714e43',.75);
+    stroke(g,[[x,top-.5],[x,e-.6]],ridge,.8);
+    for(let j=0;j<3;j++) {
+      const yy=top+3+j*2.2, dx=(yy-top)*.17;
+      stroke(g,[[l+2-dx,yy],[x-1,yy-.55],[r-2+dx,yy]],'#382e3527',.65);
+    }
+    const chimney=k>.45 ? x-3 : x+3;
+    box(g,chimney,top+1,2.1,4,'#805b49'); box(g,chimney-.4,top+.7,2.8,1,'#c4a486');
+    box(g,x-1.15,floor-3.5,2.3,3.5,'#755847');
+    const panes=home?[l+3,r-4]:[l+2.6,l+6.6,r-6.6,r-2.6];
+    for(const wx of panes) {
+      box(g,wx-.2,e+1.3,2.2,2.5,'#795e4d'); box(g,wx+.2,e+1.6,1.45,1.7,'#f0dc9a');
+      windows.push([wx+.8,e+2.4,b]);
+    }
+    if(!home) {
+      const awning=kind==='bakery'?'#b87556':kind==='market'?'#c09858':'#8ba391';
+      box(g,x-3.8,e+.4,7.6,1.7,awning);
+      for(let j=-3;j<4;j+=2.5) box(g,x+j,e+.4,.8,1.7,'#ebd3a6');
+    } else if(k>.3) {
+      oval(g,x-8,y+8,1.7,1.2,'#7e8d53'); oval(g,x-8.4,y+7.5,.65,.55,'#e6c07e');
+      oval(g,x+7.5,y+8,2,1.1,'#879759');
+    }
+  }
+  function renderTown() {
+    const g=town.getContext('2d');
+    g.save();
+    g.clearRect(0,0,W,H); g.drawImage(landscape,0,0); windows=[]; lamps=[];
+    for(let y=0;y<ROWS;y++) for(let x=0;x<COLS;x++) {
+      const i=index(x,y), [cx,cy]=point(i);
+      if(wet[i] || roads.has(i) || lots.has(i)) continue;
+      const wooded=field(cx,cy,64), edge=clamp((Math.abs(x-10)+Math.abs(y-12)-5)/12,0,1);
+      const density=clamp((wooded-.29)*1.4+edge*.3,.03,.86);
+      for(let j=0;j<3;j++) {
+        if(hash(i,j,66)>density*(j===0?1:.48)) continue;
+        const px=cx+(hash(i,j,67)-.5)*17, py=cy-5+j*5+hash(i,j,68)*5;
+        if(bank(px,py)>6) tree(g,px,py,.55+hash(i,j,69)*.56,hash(i,j,70));
+      }
+    }
+    roadPath(g,'#8c845e5c',10); roadPath(g,'#cfba8a',8); roadPath(g,'#d9c59a',5);
+    for(const i of roads) {
+      const [x,y]=point(i), ns=neighbors(i);
+      for(const j of ns) if(j>i && roads.has(j)) {
+        const [a,b]=point(j);
+        for(let n=0;n<6;n++) {
+          const t=hash(i,j,n+72), v=(hash(j,i,n+72)-.5)*5, along=a!==x;
+          box(g,lerp(x,a,t)+(along?0:v),lerp(y,b,t)+(along?v:0),1.1,.7,n%2?'#ad976d80':'#e9d5ae');
+        }
+        if(a!==x && (bank(x+3,y)<4 || bank(a-3,y)<4) && (wet[i]||wet[j])) {
+          box(g,x,y-5,25,11,'#9c7951');
+          for(let z=0;z<25;z+=3) box(g,x+z+.35,y-4,2.3,9,'#b49366');
+          stroke(g,[[x,y-5],[a,y-5]],'#e1c494',1.25);
+          stroke(g,[[x,y+5],[a,y+5]],'#d5b688',1.25);
+          for(let z=0;z<25;z+=8) {box(g,x+z,y-6,1.5,2.3,'#775d42');box(g,x+z,y+4,1.5,2.5,'#775d42');}
+        }
+      }
+      if(!wet[i] && ns.filter(j=>roads.has(j)).length>=3 && hash(i,99)>.25) {
+        box(g,x+5,y+2,1,4,'#675841'); oval(g,x+5.5,y+1.4,1.35,1.4,'#eee0a0');
+        lamps.push([x+5.5,y+1.4]);
+      }
+    }
+    buildings.slice().sort((a,b)=>a.i-b.i).forEach(b=>buildingArt(g,b));
+    g.restore();
+    dirty=false;
+  }
+
+  function personPoint(p,t) {
+    const count=p.trace.length-1;
+    if(count<1) return p.pos;
+    const at=Math.min(count,t*count), i=Math.min(count-1,Math.floor(at));
+    const a=p.trace[i], b=p.trace[i+1], u=at-i;
+    const lane=(hash(p.id,7)-.5)*4*Math.sin(Math.PI*u);
+    return [lerp(a[0],b[0],u)+(b[1]!==a[1]?lane:0),lerp(a[1],b[1],u)+(b[0]!==a[0]?lane:0)];
+  }
+  const onMap=(p,t)=>Boolean(p.path.length || p.trace.length>1 && t<.99 || p.at && parks(p.at));
+  function mapPoint(p,t) {
+    const [x,y]=personPoint(p,t);
+    const gathering=p.at && parks(p.at) && (p.trace.length<2||t>.94);
+    return gathering?[x+(hash(p.id,55)-.5)*20,y+(hash(p.id,56)-.5)*15]:[x,y];
+  }
+  function sky(t) {
+    const h=mod(now+t,24);
+    const darkness=1-smooth(clamp((h-4.7)/2.8,0,1))*smooth(clamp((21-h)/2.6,0,1));
+    const sunset=Math.max(0,1-Math.abs(h-18)/2.1)*.12;
+    return [darkness,sunset];
+  }
+  function halo(x,y,size,alpha) {
+    ctx.globalAlpha=alpha;
+    ctx.drawImage(glow,x-size,y-size,size*2,size*2);
+    ctx.globalAlpha=1;
+  }
+  function paint(progress=fraction) {
+    const t=motion.matches?0:progress;
+    if(dirty) renderTown();
+    ctx.drawImage(town,0,0);
+    const time=now+t;
+    for(let k=0;k<28;k++) {
+      const y=mod(hash(k,22)*H+time*(.16+hash(k,23)*.13),H);
+      const x=river(y)+(hash(k,24)-.5)*width(y)*.65;
+      if(!roads.has(index(Math.floor(x/T),Math.floor(y/T)))) {
+        const a=.14+.17*Math.sin(time*.58+k)**2;
+        stroke(ctx,[[x,y],[x+2+hash(k,25)*5,y+.22]],`rgba(223,240,216,${a})`,.8);
+      }
+    }
+    ctx.font='italic 13px Georgia, serif';
+    ctx.fillStyle='#354c36ad';
+    if(plan<10) ctx.fillText('Alder Woods',39,52);
+    ctx.save(); ctx.translate(754,194); ctx.rotate(Math.PI/2);
+    if(plan<15) ctx.fillText('Willow River',0,0);
+    ctx.restore();
+    for(const p of people) if(onMap(p,t)) {
+      const [x,y]=mapPoint(p,t);
+      const gait=motion.matches||p.trace.length<2?0:Math.sin(time*35+p.id)*.85;
+      oval(ctx,x+.7,y+.7,2.6,1.3,'#3e493b66');
+      stroke(ctx,[[x-.8,y-1],[x-.9+gait,y+.5]],'#48453b',.9);
+      stroke(ctx,[[x+.8,y-1],[x+1-gait,y+.4]],'#48453b',.9);
+      oval(ctx,x,y-2.3,1.8,2,coats[p.id%coats.length]);
+      oval(ctx,x,y-4.9,1.3,1.35,['#e9bc92','#b98160','#d7a482','#a46f51'][p.id%4]);
+      oval(ctx,x-.18,y-5.7,1.3,.72,p.id%3?'#594537':'#ddd099');
+    }
+    const [dark,amber]=sky(t);
+    if(amber>.001) box(ctx,0,0,W,H,`rgba(220,111,58,${amber})`);
+    if(dark>.001) {
+      box(ctx,0,0,W,H,`rgba(28,36,66,${dark*.60})`);
+      for(const [x,y,b] of windows) {
+        const h=hour();
+        if(b.kind==='home' ? h>=23 && hash(b.i,88)<.7 || h<5 && hash(b.i,88)<.89 : (h>=21 || h<6) && b.kind!=='inn') continue;
+        halo(x,y,7,dark*.26);
+        box(ctx,x-.7,y-.7,1.45,1.55,`rgba(255,215,125,${dark*.9})`);
+      }
+      for(const [x,y] of lamps) {
+        halo(x,y,14,dark*.45);
+        oval(ctx,x,y,1.05,1.05,`rgba(255,226,151,${dark})`);
+      }
+      if(dark>.5) for(let i=0;i<24;i++) {
+        const x=30+hash(i,81)*730+Math.sin(time*.8+i)*4,y=28+hash(i,82)*540+Math.cos(time*.7+i)*3;
+        if(bank(x,y)>2) oval(ctx,x,y,1.02,.85,`rgba(245,228,142,${(dark-.5)*(.25+Math.sin(time*1.9+i)**2)})`);
+      }
+    }
+    if(selected || followed>=0) {
+      const p=people[followed], [x,y]=p&&onMap(p,t)?mapPoint(p,t):point((p?(p.at??p.target):selected).i);
+      ctx.beginPath(); ctx.ellipse(x,y-1,p&&onMap(p,t)?7:12,p&&onMap(p,t)?8:11,0,0,Math.PI*2);
+      ctx.strokeStyle='#314332'; ctx.lineWidth=3; ctx.stroke();
+      ctx.strokeStyle='#fff0b5'; ctx.lineWidth=1.5; ctx.stroke();
+    }
+  }
+
+  const clock = h => `${String(h).padStart(2,'0')}:00`;
+  function updateUI() {
+    const h=hour();
+    stat('time').textContent=`${clock(h)} · Day ${stamp()}`;
+    stat('people').textContent=people.length;
+    stat('sky').textContent=h<5||h>=21?'Night':h<8?'Dawn':h<12?'Morning':h<17?'Afternoon':h<19?'Golden hour':'Dusk';
+    button('pause').textContent=paused?'Play':'Pause';
+    button('step').disabled=!paused;
+    button('speed').textContent=`${speed}×`;
+    button('speed').setAttribute('aria-label',`Speed: ${speed} times`);
+    button('follow').textContent=followed<0?'Follow a neighbor':'Next neighbor';
+    const p=people[followed];
+    if(p) {
+      noteLabel.textContent=p.name;
+      noteText.textContent=`${p.status} · ${p.home.name} → ${p.job.name} (${clock(p.report)}–${clock(p.report+p.shift+1)}).`;
+    } else if(selected) {
+      noteLabel.textContent=selected.name;
+      noteText.textContent=selected.kind==='home'?`Home to ${selected.residents.map(p=>p.name).join(' and ')}.`
+        :parks(selected)?'A place to wander after work.':`${selected.staff.length} of ${types[selected.kind][1]} jobs filled.`;
+    } else {
+      noteLabel.textContent='Town journal'; noteText.textContent=journal;
+    }
+  }
+  function schedule() {
+    if(!paused && inView && !document.hidden && animation===null) animation=requestAnimationFrame(frame);
+  }
+  function frame(ms) {
+    animation=null;
+    if(paused || !inView || document.hidden) return;
+    if(previous!==null) {
+      fraction+=Math.min(ms-previous,250)*speed/850;
+      let advanced=false;
+      while(fraction>=1) {fraction--;tick();advanced=true;}
+      if(!motion.matches || advanced) paint();
+    }
+    previous=ms;
+    schedule();
+  }
+  button('pause').addEventListener('click',()=>{paused=!paused;previous=null;updateUI();paint();schedule();});
+  button('step').addEventListener('click',()=>{if(paused){tick();fraction=0;paint();}});
+  button('speed').addEventListener('click',()=>{speed=speed===4?1:speed*2;updateUI();});
+  button('reset').addEventListener('click',()=>{reset();paint(0);});
+  button('follow').addEventListener('click',()=>{
+    selected=null; followed=followed===people.length-1?-1:followed+1;
+    updateUI();paint();
+  });
+  canvas.addEventListener('click',e=>{
+    const rect=canvas.getBoundingClientRect(), x=(e.clientX-rect.left)*W/rect.width, y=(e.clientY-rect.top)*H/rect.height;
+    const t=motion.matches?0:fraction;
+    let hit=-1, best=36;
+    for(const p of people) if(onMap(p,t)) {
+      const [a,b]=mapPoint(p,t), d=(x-a)**2+(y-b+2)**2;
+      if(d<best) {hit=p.id;best=d;}
+    }
+    followed=hit; selected=hit<0 ? lots.get(index(Math.floor(x/T),Math.floor(y/T)))??null : null;
+    updateUI();paint();
+  });
+  document.addEventListener('visibilitychange',()=>{previous=null;schedule();});
+  motion.addEventListener('change',()=>{if(motion.matches) paused=true;previous=null;updateUI();paint();});
+  if('IntersectionObserver' in window) new IntersectionObserver(([entry])=>{
+    inView=entry.isIntersecting; previous=null; schedule();
+  }).observe(root);
+  reset();paint(0);schedule();
+})();
+</script>
+</body>
+</html>

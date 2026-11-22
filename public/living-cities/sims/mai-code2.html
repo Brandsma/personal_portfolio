@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Willowbrook — A Living City</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: #e8dfce; }
+    body {
+      display: grid;
+      place-items: center;
+      font-family: ui-rounded, "Avenir Next", Avenir, system-ui, sans-serif;
+    }
+    main { width: 800px; max-width: 100%; line-height: 0; }
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 4 / 3;
+      background: #9fc57b;
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+  </style>
+</head>
+<body>
+<main>
+  <canvas id="city" width="800" height="600" aria-label="Willowbrook living city simulation" aria-describedby="description"></canvas>
+  <p id="description" class="sr-only">A seeded miniature city where citizens walk between homes and workplaces as the city grows across days. Click the clock to pause or change the simulation speed. Click New Town to restart from seed 42.</p>
+</main>
+<script>
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("city");
+  const ctx = canvas.getContext("2d", { alpha: false });
+  const W = 800, H = 600, MAP_Y = 78, CELL = 10, COLS = 80, ROWS = 52;
+  const SEED = 42;
+  let seed = SEED;
+  const rand = () => {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+  const hash2 = (x, y) => {
+    let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + SEED;
+    h = Math.imul(h ^ h >>> 13, 1274126177);
+    return ((h ^ h >>> 16) >>> 0) / 4294967295;
+  };
+  const fade = t => t * t * (3 - 2 * t);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  function noise(x, y) {
+    const ix = Math.floor(x), iy = Math.floor(y);
+    const fx = fade(x - ix), fy = fade(y - iy);
+    return lerp(
+      lerp(hash2(ix, iy), hash2(ix + 1, iy), fx),
+      lerp(hash2(ix, iy + 1), hash2(ix + 1, iy + 1), fx), fy
+    );
+  }
+  const fbm = (x, y) => noise(x, y) * .58 + noise(x * 2.03, y * 2.03) * .28 + noise(x * 4.1, y * 4.1) * .14;
+  const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+  const key = (x, y) => x + "," + y;
+
+  let terrain, roads, buildings, trees, decorations, citizens, particles;
+  let simHour = 7, simDay = 1, tickElapsed = 0, speed = 1, paused = false;
+  let selected = null, nextBuildingId = 1, toast = "", toastUntil = 0;
+  let lastFrame = performance.now();
+  const roadSet = new Set(), water = new Set(), roadDecor = [];
+  const houseColors = ["#e7a16d", "#d98569", "#e8c176", "#ad8bb8", "#df957d", "#86aaa2"];
+  const workNames = ["Bakery", "Bookshop", "Studio", "Market", "Mill", "Nursery"];
+  const firstNames = ["Ada", "Milo", "June", "Theo", "Ivy", "Finn", "Nora", "Eli", "Maya", "Otto", "Rose", "Leo", "Esme", "Sam", "Lina", "Remy"];
+  const directions = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+  function riverCenter(y) {
+    return 66 + Math.sin(y * .18) * 4 + Math.sin(y * .055) * 7;
+  }
+  function init() {
+    seed = SEED;
+    terrain = [];
+    roads = [];
+    buildings = [];
+    trees = [];
+    decorations = [];
+    citizens = [];
+    particles = [];
+    roadSet.clear();
+    water.clear();
+    roadDecor.length = 0;
+    simHour = 7; simDay = 1; tickElapsed = 0; speed = 1; paused = false;
+    selected = null; nextBuildingId = 1;
+
+    for (let y = 0; y < ROWS; y++) {
+      terrain[y] = [];
+      for (let x = 0; x < COLS; x++) {
+        const ridge = Math.sin(x * .11) * Math.cos(y * .15);
+        const n = fbm(x * .105, y * .105) + ridge * .08;
+        const riverX = riverCenter(y);
+        const dRiver = Math.abs(x - riverX);
+        const isWater = dRiver < 2.15 + noise(x * .12, y * .12) * .8;
+        const bank = dRiver < 4.3 && !isWater;
+        const type = isWater ? "water" : bank ? "bank" : n > .68 ? "high" : n < .36 ? "low" : "grass";
+        terrain[y][x] = { n, type, flower: hash2(x, y) > .92 };
+        if (isWater) water.add(key(x, y));
+      }
+    }
+
+    // The old town: two crossing streets, a bridge, and a compact town square.
+    for (let x = 12; x <= 58; x++) addRoad(x, 27);
+    for (let x = 19; x <= 72; x++) addRoad(x, 38);
+    for (let y = 13; y <= 38; y++) addRoad(28, y);
+    for (let y = 20; y <= 43; y++) addRoad(45, y);
+    for (let y = 27; y <= 38; y++) addRoad(58, y);
+
+    const initial = [
+      [22, 22, "home"], [34, 22, "home"], [23, 33, "home"], [34, 32, "home"],
+      [50, 23, "home"], [51, 33, "home"], [63, 34, "home"],
+      [18, 23, "bakery"], [39, 24, "shop"], [25, 43, "studio"], [53, 39, "shop"]
+    ];
+    initial.forEach((item, i) => addBuilding(item[0], item[1], item[2], i < 7));
+    addPlaza(46, 28);
+
+    // Trees, shrubs and stones avoid the cultivated valley.
+    for (let y = 3; y < ROWS - 3; y++) {
+      for (let x = 3; x < COLS - 3; x++) {
+        if (terrain[y][x].type === "water" || terrain[y][x].type === "bank" || nearRoad(x, y, 2.2) || nearBuilding(x, y, 2.8)) continue;
+        const r = hash2(x + 300, y + 700);
+        if (r > .965) trees.push({ x, y, s: .65 + hash2(x, y) * .55, autumn: hash2(x + 1, y) > .88 });
+        else if (r < .025) decorations.push({ x, y, type: "stone" });
+        else if (r > .94 && r < .955) decorations.push({ x, y, type: "flowers" });
+      }
+    }
+    buildings.filter(b => b.type === "home").forEach(home => addCitizen(home));
+    buildings.filter(b => b.type === "home").slice(0, 5).forEach(home => addCitizen(home));
+    showToast("A new town, waiting to grow", 4200);
+  }
+
+  function addRoad(x, y) {
+    if (x < 2 || x >= COLS - 2 || y < 3 || y >= ROWS - 3) return;
+    roadSet.add(key(x, y));
+  }
+  function nearRoad(x, y, radius) {
+    for (let yy = Math.floor(y - radius); yy <= y + radius; yy++) {
+      for (let xx = Math.floor(x - radius); xx <= x + radius; xx++) {
+        if (roadSet.has(key(xx, yy)) && Math.hypot(x - xx, y - yy) <= radius) return true;
+      }
+    }
+    return false;
+  }
+  function nearBuilding(x, y, radius) {
+    return buildings.some(b => Math.abs(b.x - x) < radius + b.w / CELL / 2 && Math.abs(b.y - y) < radius + b.h / CELL / 2);
+  }
+  function nearestRoad(x, y) {
+    let best = null, distance = Infinity;
+    roadSet.forEach(k => {
+      const [rx, ry] = k.split(",").map(Number);
+      const d = Math.abs(rx - x) + Math.abs(ry - y);
+      if (d < distance) { distance = d; best = { x: rx, y: ry }; }
+    });
+    return best;
+  }
+  function addBuilding(x, y, type, established = false) {
+    const home = type === "home";
+    const b = {
+      id: nextBuildingId++, x, y, type,
+      w: home ? 20 : 26, h: home ? 17 : 21,
+      color: home ? houseColors[Math.floor(rand() * houseColors.length)] : "#d9b56c",
+      roof: ["#617b6d", "#9a695a", "#a45f50", "#6c7685"][Math.floor(rand() * 4)],
+      chim: !home || rand() > .4,
+      lit: false, established, name: home ? "" : workNames[Math.floor(rand() * workNames.length)]
+    };
+    b.road = nearestRoad(x, y);
+    buildings.push(b);
+    return b;
+  }
+  function addPlaza(x, y) {
+    for (let yy = y - 1; yy <= y + 1; yy++) for (let xx = x - 1; xx <= x + 1; xx++) {
+      if (!water.has(key(xx, yy))) roadDecor.push({ x: xx, y: yy, type: "plaza" });
+    }
+  }
+  function pathBetween(a, b) {
+    const start = nearestRoad(a.x, a.y), goal = nearestRoad(b.x, b.y);
+    if (!start || !goal) return [];
+    const queue = [start], seen = new Set([key(start.x, start.y)]), previous = new Map();
+    let found = null;
+    for (let qi = 0; qi < queue.length && qi < 5000; qi++) {
+      const cur = queue[qi];
+      if (cur.x === goal.x && cur.y === goal.y) { found = cur; break; }
+      for (const [dx, dy] of directions) {
+        const nx = cur.x + dx, ny = cur.y + dy, nk = key(nx, ny);
+        if (!seen.has(nk) && roadSet.has(nk)) {
+          seen.add(nk); previous.set(nk, cur); queue.push({ x: nx, y: ny });
+        }
+      }
+    }
+    if (!found) return [start, goal];
+    const path = [];
+    let cur = found;
+    while (cur) { path.unshift(cur); cur = previous.get(key(cur.x, cur.y)); }
+    return path;
+  }
+  function chooseHomeBuilding() {
+    const homes = buildings.filter(b => b.type === "home");
+    return homes[Math.floor(rand() * homes.length)];
+  }
+  function chooseWorkBuilding() {
+    const works = buildings.filter(b => b.type !== "home");
+    return works[Math.floor(rand() * works.length)];
+  }
+  function addCitizen(home = chooseHomeBuilding()) {
+    if (!home) return;
+    const work = chooseWorkBuilding(), start = nearestRoad(home.x, home.y);
+    const person = {
+      id: citizens.length, name: firstNames[citizens.length % firstNames.length],
+      home, work, x: start.x, y: start.y, prev: start, path: [], pathIndex: 0,
+      destination: "home", color: ["#f2bd6b", "#b65c57", "#547b87", "#765f87", "#df8b64"][Math.floor(rand() * 5)],
+      offset: rand() * .8 - .4, phase: rand() * Math.PI * 2, scheduleStart: 7 + Math.floor(rand() * 3),
+      scheduleEnd: 16 + Math.floor(rand() * 3), thought: ""
+    };
+    citizens.push(person);
+  }
+
+  function pixelRect(x, y, w, h, fill) {
+    ctx.fillStyle = fill;
+    ctx.fillRect(Math.round(x), Math.round(y), w, h);
+  }
+  function terrainColor(t) {
+    if (t.type === "water") return t.n > .45 ? "#79b4af" : "#83bfba";
+    if (t.type === "bank") return t.n > .48 ? "#c8bd78" : "#b9b47a";
+    if (t.type === "high") return t.n > .78 ? "#73985f" : "#82a765";
+    if (t.type === "low") return t.n < .28 ? "#a9bf6c" : "#a4bb6b";
+    return t.n > .53 ? "#96b871" : "#a0bd74";
+  }
+  function drawTerrain() {
+    for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+      const t = terrain[y][x], sx = x * CELL, sy = MAP_Y + y * CELL;
+      pixelRect(sx, sy, CELL, CELL, terrainColor(t));
+      if (t.type === "water") {
+        const shift = Math.floor(simHour * 2 + x * .7 + Math.sin(y)) % 8;
+        if ((x + y + Math.floor(tickElapsed * 12)) % 9 === 0) {
+          pixelRect(sx + shift, sy + 3, 4, 1, "rgba(220,240,216,.45)");
+        }
+      } else if (t.type === "grass" || t.type === "low" || t.type === "high") {
+        if ((x * 5 + y * 13) % 29 === 0) pixelRect(sx + 2, sy + 3, 1, 3, "rgba(71,117,67,.27)");
+      }
+      if (t.flower && !nearRoad(x, y, 1)) {
+        ctx.fillStyle = (x + y) % 2 ? "#efe0a3" : "#d9909d";
+        ctx.fillRect(sx + 6, sy + 6, 2, 2);
+      }
+    }
+    // Soft distant hills frame the edge of the town.
+    const gradient = ctx.createLinearGradient(0, MAP_Y, 0, MAP_Y + 90);
+    gradient.addColorStop(0, "rgba(47,84,63,.12)");
+    gradient.addColorStop(1, "rgba(47,84,63,0)");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, MAP_Y, W, 90);
+  }
+  function drawRoads() {
+    // Connected paths are broad at the base with a warm, worn center.
+    roadSet.forEach(k => {
+      const [x, y] = k.split(",").map(Number);
+      const px = x * CELL, py = MAP_Y + y * CELL;
+      const bridge = water.has(k);
+      pixelRect(px, py, CELL, CELL, bridge ? "#936e4c" : "#c4ae7f");
+      if (bridge) {
+        pixelRect(px, py + 1, CELL, 2, "#bd9265");
+        pixelRect(px, py + 7, CELL, 2, "#74583e");
+      } else pixelRect(px + 1, py + 1, 8, 8, (x + y) % 2 ? "#d8c89f" : "#d5c49a");
+    });
+    // A fine center mark makes the streets legible without becoming graphic.
+    roadSet.forEach(k => {
+      const [x, y] = k.split(",").map(Number);
+      if ((x + y) % 7 === 0 && !water.has(k)) pixelRect(x * CELL + 4, MAP_Y + y * CELL + 4, 2, 2, "#ae9a70");
+    });
+    roadDecor.forEach(d => pixelRect(d.x * CELL, MAP_Y + d.y * CELL, 10, 10, "#c9b98c"));
+  }
+  function drawTree(t) {
+    const x = t.x * CELL + 5, y = MAP_Y + t.y * CELL + 6, s = t.s;
+    pixelRect(x - 2 * s, y - 1, 4 * s, 7 * s, "#76583e");
+    ctx.fillStyle = "rgba(45,65,43,.18)";
+    ctx.beginPath(); ctx.ellipse(x + 4, y + 7, 9 * s, 4 * s, 0, 0, Math.PI * 2); ctx.fill();
+    const dark = t.autumn ? "#9b6a49" : "#52774d", mid = t.autumn ? "#c18b54" : "#6f9557";
+    ctx.fillStyle = dark;
+    ctx.beginPath(); ctx.arc(x - 3 * s, y - 3 * s, 6 * s, 0, Math.PI * 2); ctx.arc(x + 4 * s, y - 4 * s, 6 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = mid;
+    ctx.beginPath(); ctx.arc(x - 2 * s, y - 7 * s, 6 * s, 0, Math.PI * 2); ctx.arc(x + 5 * s, y - 7 * s, 4 * s, 0, Math.PI * 2); ctx.fill();
+  }
+  function drawDecorations() {
+    decorations.forEach(d => {
+      const x = d.x * CELL + 5, y = MAP_Y + d.y * CELL + 7;
+      if (d.type === "stone") {
+        pixelRect(x - 3, y - 1, 6, 4, "#8c997e"); pixelRect(x - 1, y - 3, 3, 3, "#b9bea3");
+      } else {
+        ["#e2c878", "#e2a0a0", "#e6dfae"].forEach((c, i) => pixelRect(x - 4 + i * 3, y + (i % 2) * 3, 2, 2, c));
+      }
+    });
+  }
+  function drawHouse(b) {
+    const x = b.x * CELL, y = MAP_Y + b.y * CELL;
+    const w = b.w, h = b.h, home = b.type === "home";
+    ctx.fillStyle = "rgba(49,64,45,.17)";
+    ctx.beginPath(); ctx.ellipse(x + w * .58, y + h * .5, w * .63, h * .48, 0, 0, Math.PI * 2); ctx.fill();
+    pixelRect(x - w / 2, y - h / 2, w, h, b.color);
+    pixelRect(x - w / 2, y + h / 2 - 4, w, 4, home ? "#b97759" : "#bd914e");
+    ctx.fillStyle = b.roof;
+    ctx.beginPath();
+    ctx.moveTo(x - w / 2 - 3, y - 1);
+    ctx.lineTo(x, y - h / 2 - 8);
+    ctx.lineTo(x + w / 2 + 3, y - 1);
+    ctx.closePath(); ctx.fill();
+    pixelRect(x - w / 2 - 3, y - 2, w + 6, 3, b.roof);
+    if (b.chim) {
+      pixelRect(x + w * .23, y - h / 2 - 8, 4, 9, "#8c6050");
+      pixelRect(x + w * .23 - 1, y - h / 2 - 9, 6, 2, "#765244");
+      if (simHour < 6 || simHour >= 18) {
+        particles.push({ x: x + w * .23 + 2, y: y - h / 2 - 10, vx: .05, vy: -.12, life: 0.05, max: .9, smoke: true });
+      }
+    }
+    const light = b.lit || simHour >= 19 || simHour < 6;
+    pixelRect(x - 6, y - 1, 4, 5, light ? "#ffd980" : "#506b71");
+    pixelRect(x + 2, y - 1, 4, 5, light ? "#ffd980" : "#506b71");
+    if (light) {
+      pixelRect(x - 5, y, 2, 1, "#fff1bc"); pixelRect(x + 3, y, 2, 1, "#fff1bc");
+    }
+    if (home) {
+      pixelRect(x - 1, y + 4, 4, 5, "#765648");
+      pixelRect(x - 3, y + h / 2, 7, 3, "#cbbd99");
+    } else {
+      pixelRect(x - 11, y + 6, w - 4, 4, "#ead7a8");
+      pixelRect(x - 9, y + 7, w - 8, 2, light ? "#fff0a3" : "#876a4c");
+      pixelRect(x - 4, y + 5, 8, 6, "#765648");
+    }
+    if (selected && selected.id === b.id) {
+      ctx.strokeStyle = "#fff3c7"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(x, y + 1, w * .75, h * .75, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+  function drawPlaza() {
+    const cx = 465, cy = MAP_Y + 285;
+    ctx.strokeStyle = "#9e9270"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cx, cy, 23, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = "#8caca4";
+    ctx.beginPath(); ctx.arc(cx, cy, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#d9eee3";
+    ctx.beginPath(); ctx.arc(cx - 2, cy - 2, 3, 0, Math.PI * 2); ctx.fill();
+    pixelRect(cx - 31, cy + 14, 10, 3, "#7e6048"); pixelRect(cx - 29, cy + 17, 2, 4, "#634b39"); pixelRect(cx - 23, cy + 17, 2, 4, "#634b39");
+  }
+  function drawCitizen(p, now) {
+    const progress = clamp(tickElapsed / 1.6, 0, 1);
+    let cx = p.prev.x, cy = p.prev.y;
+    if (p.path.length) {
+      const travel = progress * (p.path.length - 1);
+      const from = Math.floor(travel);
+      const to = Math.min(from + 1, p.path.length - 1);
+      const step = travel - from;
+      cx = lerp(p.path[from].x, p.path[to].x, step);
+      cy = lerp(p.path[from].y, p.path[to].y, step);
+    }
+    p.x = cx; p.y = cy;
+    const x = cx * CELL + p.offset * 3, y = MAP_Y + cy * CELL + Math.sin(now * .006 + p.phase) * .7 + p.offset;
+    pixelRect(x - 3, y + 3, 6, 2, "rgba(48,63,49,.17)");
+    pixelRect(x - 1.5, y - 3, 3, 5, p.color);
+    pixelRect(x - 2, y - 6, 4, 4, "#e4b78f");
+    pixelRect(x - 2, y - 7, 4, 2, "#59473f");
+    pixelRect(x - 2, y + 2, 1.5, 2, "#45515a");
+    pixelRect(x + 1, y + 2, 1.5, 2, "#45515a");
+    if (selected === p) {
+      ctx.font = "600 9px system-ui"; ctx.textAlign = "center";
+      ctx.fillStyle = "#fff8dc"; ctx.fillRect(x - 35, y - 27, 70, 14);
+      ctx.fillStyle = "#4d493d"; ctx.fillText(p.name + " · " + p.destination, x, y - 17);
+    }
+  }
+  function drawNight() {
+    let alpha = 0;
+    if (simHour < 5 || simHour >= 20) alpha = .48;
+    else if (simHour < 8) alpha = .48 * (8 - simHour) / 3;
+    else if (simHour >= 17) alpha = .48 * (simHour - 17) / 3;
+    if (alpha > 0) {
+      ctx.fillStyle = `rgba(27,47,72,${alpha})`;
+      ctx.fillRect(0, MAP_Y, W, H - MAP_Y);
+      ctx.globalCompositeOperation = "screen";
+      buildings.forEach(b => {
+        if (simHour >= 18 || simHour < 7) {
+          const g = ctx.createRadialGradient(b.x * CELL, MAP_Y + b.y * CELL, 1, b.x * CELL, MAP_Y + b.y * CELL, 28);
+          g.addColorStop(0, "rgba(255,190,82,.15)");
+          g.addColorStop(1, "rgba(255,190,82,0)");
+          ctx.fillStyle = g; ctx.fillRect(b.x * CELL - 30, MAP_Y + b.y * CELL - 30, 60, 60);
+        }
+      });
+      ctx.globalCompositeOperation = "source-over";
+    }
+  }
+
+  function rounded(x, y, w, h, r, color) {
+    ctx.fillStyle = color; ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r); ctx.fill();
+  }
+  function drawHeader() {
+    pixelRect(0, 0, W, MAP_Y, "#f2ead8");
+    pixelRect(0, MAP_Y - 3, W, 3, "#6f8664");
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#40503f"; ctx.font = "700 23px Georgia, serif"; ctx.fillText("Willowbrook", 22, 32);
+    ctx.fillStyle = "#887e68"; ctx.font = "600 10px system-ui"; ctx.fillText("A LITTLE CITY, GROWING AT ITS OWN PACE", 23, 49);
+
+    rounded(282, 15, 226, 49, 12, "#e6dcc6");
+    const daylight = simHour >= 6 && simHour < 19;
+    ctx.font = "20px system-ui"; ctx.fillStyle = daylight ? "#d99b38" : "#60708b"; ctx.fillText(daylight ? "☀" : "☾", 296, 45);
+    ctx.fillStyle = "#465243"; ctx.font = "700 17px system-ui";
+    ctx.fillText(String(simHour).padStart(2, "0") + ":00", 329, 37);
+    ctx.fillStyle = "#827965"; ctx.font = "600 10px system-ui"; ctx.fillText("DAY " + String(simDay).padStart(2, "0") + "  ·  " + seasonText(), 329, 53);
+
+    rounded(523, 13, 69, 51, 12, "#eadfc9");
+    ctx.textAlign = "center"; ctx.fillStyle = "#5d7658"; ctx.font = "700 18px system-ui"; ctx.fillText(citizens.length, 557, 35);
+    ctx.fillStyle = "#8b806a"; ctx.font = "600 9px system-ui"; ctx.fillText("CITIZENS", 557, 51);
+    rounded(599, 13, 69, 51, 12, "#eadfc9");
+    ctx.fillStyle = "#5d7658"; ctx.font = "700 18px system-ui"; ctx.fillText(buildings.length, 633, 35);
+    ctx.fillStyle = "#8b806a"; ctx.font = "600 9px system-ui"; ctx.fillText("BUILDINGS", 633, 51);
+
+    rounded(680, 13, 99, 22, 9, paused ? "#b8c89d" : "#5d7658");
+    ctx.fillStyle = "#fbf5df"; ctx.font = "700 10px system-ui"; ctx.fillText(paused ? "▶  RESUME" : "Ⅱ  PAUSE", 729, 28);
+    rounded(680, 40, 99, 24, 9, "#dfd1b7");
+    ctx.fillStyle = "#756a57"; ctx.font = "700 10px system-ui"; ctx.fillText(speed + "×  SPEED", 729, 56);
+  }
+  function drawFooter() {
+    rounded(14, 563, 248, 25, 12, "rgba(244,237,218,.88)");
+    ctx.textAlign = "left"; ctx.fillStyle = "#59634d"; ctx.font = "600 10px system-ui";
+    const homeCount = buildings.filter(b => b.type === "home").length;
+    ctx.fillText("●  " + dayPhase() + "  ·  " + homeCount + " homes", 25, 580);
+    rounded(276, 563, 245, 25, 12, "rgba(244,237,218,.88)");
+    ctx.fillStyle = "#7a705e"; ctx.font = "500 10px system-ui";
+    ctx.textAlign = "center"; ctx.fillText("SEED 42  ·  CLICK A CITIZEN TO MEET THEM", 398, 580);
+    rounded(535, 563, 251, 25, 12, "rgba(244,237,218,.88)");
+    ctx.fillStyle = "#6d6657"; ctx.font = "600 10px system-ui";
+    ctx.fillText("↻  NEW TOWN", 659, 580);
+    if (toast && performance.now() < toastUntil) {
+      ctx.textAlign = "center";
+      ctx.font = "600 12px system-ui";
+      const w = ctx.measureText(toast).width + 30;
+      rounded((W - w) / 2, 515, w, 30, 15, "rgba(51,66,48,.88)");
+      ctx.fillStyle = "#fff8e8"; ctx.fillText(toast, 400, 535);
+    }
+  }
+  function seasonText() { return simDay < 4 ? "EARLY SPRING" : simDay < 9 ? "MILD SPRING" : "LATE SPRING"; }
+  function dayPhase() {
+    if (simHour < 6) return "The town is dreaming";
+    if (simHour < 9) return "Morning paths are busy";
+    if (simHour < 12) return "The town is at work";
+    if (simHour < 14) return "Lunch in the square";
+    if (simHour < 18) return "Afternoon bustle";
+    if (simHour < 21) return "Warm lights at home";
+    return "A quiet night settles in";
+  }
+  function showToast(message, duration = 3000) {
+    toast = message; toastUntil = performance.now() + duration;
+  }
+
+  function setCitizenJourney(p) {
+    let destination = p.home;
+    let state = "home";
+    if (simHour >= p.scheduleStart && simHour < p.scheduleEnd) { destination = p.work; state = "work"; }
+    p.destination = state;
+    const path = pathBetween(nearestRoad(p.x, p.y) || p.home, destination);
+    p.path = path;
+    p.pathIndex = 0;
+    p.prev = nearestRoad(p.x, p.y) || p.home;
+    tickElapsed = 0;
+    if (state === "work") p.work.lit = true;
+  }
+  function tick() {
+    simHour++;
+    if (simHour >= 24) { simHour = 0; simDay++; cityGrowth(); }
+    citizens.forEach(setCitizenJourney);
+    if (simHour === 12) {
+      citizens.forEach(p => { if (p.destination === "work") p.thought = "Lunch in the square"; });
+    }
+  }
+  function buildable(x, y) {
+    if (x < 7 || x > COLS - 7 || y < 8 || y > ROWS - 7) return false;
+    if (!nearRoad(x, y, 3.5) || nearBuilding(x, y, 2.5)) return false;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const cell = terrain[y + dy]?.[x + dx];
+      if (!cell || cell.type === "water" || cell.type === "bank" || roadSet.has(key(x + dx, y + dy))) return false;
+    }
+    return true;
+  }
+  function extendRoad() {
+    const edgeCandidates = [];
+    roads = Array.from(roadSet).map(k => k.split(",").map(Number));
+    for (const [x, y] of roads) {
+      if (x > 12 && x < 74 && y > 9 && y < 44) {
+        const n = rand();
+        if (n < .045) edgeCandidates.push({ x, y, horizontal: roadSet.has(key(x + 1, y)) || roadSet.has(key(x - 1, y)) });
+      }
+    }
+    if (!edgeCandidates.length) return false;
+    const source = edgeCandidates[Math.floor(rand() * edgeCandidates.length)];
+    let built = 0;
+    for (let i = 1; i <= 7; i++) {
+      const nx = source.x + (source.horizontal ? 0 : i);
+      const ny = source.y + (source.horizontal ? i * (source.y < 27 ? -1 : 1) : 0);
+      if (terrain[ny]?.[nx]?.type === "water" || terrain[ny]?.[nx]?.type === "bank") break;
+      addRoad(nx, ny); built++;
+    }
+    return built > 2;
+  }
+  function cityGrowth() {
+    if (buildings.length >= 42) return;
+    if (simDay % 3 === 0 || rand() > .5) extendRoad();
+    const candidates = [];
+    for (let y = 7; y < ROWS - 7; y++) for (let x = 7; x < COLS - 7; x++) {
+      if (buildable(x, y)) candidates.push({ x, y, score: rand() + (x < 60 ? .25 : 0) });
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    if (candidates.length) {
+      const homes = buildings.filter(b => b.type === "home").length;
+      const works = buildings.length - homes;
+      const needWork = works * 5 < citizens.length;
+      const b = addBuilding(candidates[0].x, candidates[0].y, needWork ? "shop" : "home", false);
+      if (b.type === "home") {
+        addCitizen(b); if (rand() > .5) addCitizen(b);
+      }
+      showToast(b.type === "home" ? "A new family has arrived!" : "A new " + b.name.toLowerCase() + " opens its doors", 3800);
+    }
+    // An occasional newcomer rents a room in an established house.
+    if (citizens.length < 52 && rand() > .65) addCitizen();
+  }
+  function update(frame) {
+    const dt = Math.min(50, frame - lastFrame); lastFrame = frame;
+    if (!paused) {
+      tickElapsed += dt / (speed === 1 ? 1550 : speed === 2 ? 780 : 400);
+      if (tickElapsed >= 1.6) tick();
+    }
+    updateParticles(dt);
+    draw(frame);
+    requestAnimationFrame(update);
+  }
+  function updateParticles(dt) {
+    particles = particles.filter(p => {
+      p.x += p.vx * dt * .04; p.y += p.vy * dt * .04; p.life -= dt / 1000;
+      return p.life > 0;
+    });
+    // Smoke is created while rendering, and bounded for steady memory use.
+    if (particles.length > 35) particles.splice(0, particles.length - 35);
+  }
+  function drawParticles() {
+    particles.forEach(p => {
+      ctx.globalAlpha = p.life / p.max * .2;
+      pixelRect(p.x, p.y, 3, 3, "#f5eddf");
+    });
+    ctx.globalAlpha = 1;
+  }
+  function draw(now) {
+    ctx.clearRect(0, 0, W, H);
+    drawHeader();
+    drawTerrain();
+    drawRoads();
+    drawDecorations();
+    drawPlaza();
+    // A stable painterly depth order keeps small details readable.
+    const scene = [];
+    trees.forEach(t => scene.push({ y: t.y, kind: "tree", item: t }));
+    buildings.forEach(b => scene.push({ y: b.y, kind: "building", item: b }));
+    scene.sort((a, b) => a.y - b.y);
+    scene.forEach(s => s.kind === "tree" ? drawTree(s.item) : drawHouse(s.item));
+    citizens.forEach(p => drawCitizen(p, now));
+    drawParticles();
+    drawNight();
+    drawFooter();
+    // Border is rendered last for a clean embedded edge.
+    ctx.strokeStyle = "#556c52"; ctx.lineWidth = 2; ctx.strokeRect(1, 1, W - 2, H - 2);
+  }
+
+  function canvasPoint(event) {
+    const rect = canvas.getBoundingClientRect();
+    return { x: (event.clientX - rect.left) * W / rect.width, y: (event.clientY - rect.top) * H / rect.height };
+  }
+  canvas.addEventListener("click", event => {
+    const { x, y } = canvasPoint(event);
+    if (x >= 680 && x <= 779 && y >= 13 && y <= 35) { paused = !paused; return; }
+    if (x >= 680 && x <= 779 && y >= 40 && y <= 64) { speed = speed === 1 ? 2 : speed === 2 ? 3 : 1; showToast("Time flows at " + speed + "× speed", 1600); return; }
+    if (x >= 535 && x <= 786 && y >= 563) { init(); return; }
+    let nearest = null, d = 13;
+    citizens.forEach(p => {
+      const distance = Math.hypot(p.x * CELL - x, MAP_Y + p.y * CELL - y);
+      if (distance < d) { d = distance; nearest = p; }
+    });
+    if (nearest) {
+      selected = nearest; showToast(nearest.name + " · home → " + nearest.work.name + " · " + nearest.destination, 5000); return;
+    }
+    d = 28;
+    buildings.forEach(b => {
+      const distance = Math.hypot(b.x * CELL - x, MAP_Y + b.y * CELL - y);
+      if (distance < d) { d = distance; nearest = b; }
+    });
+    selected = nearest;
+    if (nearest) showToast(nearest.type === "home" ? "A cozy home for " + citizens.filter(p => p.home === nearest).length + " neighbors" : nearest.name, 2800);
+  });
+  canvas.addEventListener("mousemove", event => {
+    const { x, y } = canvasPoint(event);
+    canvas.style.cursor = (y <= 64 && x >= 680) || y >= 560 ? "pointer" : "crosshair";
+  });
+  canvas.tabIndex = 0;
+  canvas.addEventListener("keydown", event => {
+    if (event.code === "Space") { event.preventDefault(); paused = !paused; }
+    if (event.key === "+" || event.key === "=") { speed = speed === 3 ? 1 : speed + 1; }
+    if (event.key.toLowerCase() === "r") init();
+  });
+
+  init();
+  requestAnimationFrame(update);
+})();
+</script>
+</body>
+</html>

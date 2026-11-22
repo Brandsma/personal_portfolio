@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Little Riverbend</title>
+<style>
+  .little-city, .little-city * { box-sizing: border-box; }
+  .little-city {
+    --ink: #303e35; --muted: #788579; --paper: #f9f8ef; --line: #e6e9db;
+    max-width: 800px; margin: 24px auto; color: var(--ink);
+    font-family: ui-rounded, "Avenir Next", Avenir, "Segoe UI", sans-serif;
+    background: var(--paper); border: 1px solid #e2e7d8; border-radius: 18px;
+    box-shadow: 0 12px 36px #354a3014; overflow: hidden;
+  }
+  .little-city__header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 22px 15px; }
+  .little-city__eyebrow { color: #95a18f; font-size: 10px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
+  .little-city h2 { margin: 3px 0 0; font-size: 22px; line-height: 1.1; letter-spacing: -.04em; }
+  .little-city__badge { flex: none; padding: 7px 10px; border-radius: 20px; background: #e9f0df; color: #708c61; font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+  .little-city__scene { position: relative; background: #a7c398; }
+  .little-city canvas { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; }
+  .little-city__overlay { position: absolute; top: 16px; left: 16px; pointer-events: none; padding: 10px 13px; border: 1px solid #ffffff99; border-radius: 10px; background: #f8f8e9df; box-shadow: 0 3px 12px #30463318; }
+  .little-city__overlay-label { color: #8c9a83; font-size: 9px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+  .little-city__clock { margin-top: 3px; color: #3f5040; font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .little-city__controls { display: flex; align-items: center; gap: 8px; padding: 15px 20px; border-bottom: 1px solid var(--line); }
+  .little-city button { border: 1px solid #dfe7d7; border-radius: 9px; background: #fffef8; color: #51644e; padding: 8px 12px; font: inherit; font-size: 11px; font-weight: 750; cursor: pointer; }
+  .little-city button:hover { background: #edf3e6; }
+  .little-city button:focus-visible { outline: 3px solid #8eae76; outline-offset: 2px; }
+  .little-city button[aria-pressed="true"] { border-color: #728f66; background: #728f66; color: white; }
+  .little-city__speed-label { margin-left: auto; color: #9aa696; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+  .little-city__stats { display: grid; grid-template-columns: repeat(4, 1fr); padding: 15px 22px 18px; gap: 12px; }
+  .little-city__stat strong { display: block; font-size: 17px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+  .little-city__stat span { color: #98a292; font-size: 9px; font-weight: 800; letter-spacing: .11em; text-transform: uppercase; }
+  .little-city__foot { display: flex; justify-content: space-between; gap: 12px; padding: 0 22px 17px; color: #96a190; font-size: 11px; line-height: 1.4; }
+  @media (max-width: 500px) {
+    .little-city { border-radius: 12px; }
+    .little-city__header { padding: 14px; }
+    .little-city__overlay { top: 8px; left: 8px; padding: 7px 9px; }
+    .little-city__controls { padding: 12px; gap: 5px; }
+    .little-city button { padding: 8px; }
+    .little-city__stats { padding: 14px; gap: 6px; }
+    .little-city__foot { padding: 0 14px 14px; }
+  }
+</style>
+</head>
+<body>
+<section class="little-city" aria-label="Little Riverbend city simulation">
+  <header class="little-city__header">
+    <div><div class="little-city__eyebrow">A tiny world, in motion</div><h2>Little Riverbend</h2></div>
+    <div class="little-city__badge">A living city</div>
+  </header>
+  <div class="little-city__scene">
+    <canvas width="800" height="600" aria-label="A small town among fields, trees, and a river. Citizens walk between their homes and workplaces as the town grows."></canvas>
+    <div class="little-city__overlay"><div class="little-city__overlay-label">Local time</div><div class="little-city__clock"></div></div>
+  </div>
+  <div class="little-city__controls" role="group" aria-label="Simulation controls">
+    <button type="button" class="little-city__pause" aria-label="Pause simulation">❚❚ &nbsp;Pause</button>
+    <button type="button" class="little-city__reset" aria-label="Restart simulation">↺ &nbsp;Restart</button>
+    <span class="little-city__speed-label">Speed</span>
+    <button type="button" data-speed="1" aria-pressed="true">1×</button>
+    <button type="button" data-speed="2" aria-pressed="false">2×</button>
+    <button type="button" data-speed="4" aria-pressed="false">4×</button>
+  </div>
+  <div class="little-city__stats" aria-live="off">
+    <div class="little-city__stat"><strong data-stat="people">0</strong><span>Residents</span></div>
+    <div class="little-city__stat"><strong data-stat="homes">0</strong><span>Homes</span></div>
+    <div class="little-city__stat"><strong data-stat="workplaces">0</strong><span>Workplaces</span></div>
+    <div class="little-city__stat"><strong data-stat="day">1</strong><span>Day</span></div>
+  </div>
+  <div class="little-city__foot"><span>Little lives, one hour at a time.</span><span>Made with sunshine &amp; a little patience ☼</span></div>
+</section>
+<script>
+(() => {
+  "use strict";
+  const root = document.currentScript.previousElementSibling;
+  const canvas = root.querySelector("canvas");
+  const ctx = canvas.getContext("2d");
+  const clock = root.querySelector(".little-city__clock");
+  const pauseButton = root.querySelector(".little-city__pause");
+  const stats = Object.fromEntries([...root.querySelectorAll("[data-stat]")].map(el => [el.dataset.stat, el]));
+  const W = 32, H = 24, S = 25, N = W * H;
+  const HOUR_MS = 700;
+  const dirs = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  const index = (x, y) => y * W + x;
+  const inside = (x, y) => x >= 1 && x < W - 1 && y >= 1 && y < H - 1;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  let seed, tiles, roads, buildings, citizens, hour, nextId, terrain, paused = false, speed = 1, accumulator = 0, lastTime = 0;
+
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  function hash(x, y, salt = 0) {
+    let n = Math.imul(x + 73, 374761393) + Math.imul(y + 151, 668265263) + Math.imul(salt + 42, 1442695041);
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+  }
+  function noise(x, y, scale, salt) {
+    const gx = x / scale, gy = y / scale, ix = Math.floor(gx), iy = Math.floor(gy);
+    let fx = gx - ix, fy = gy - iy;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    return lerp(lerp(hash(ix, iy, salt), hash(ix + 1, iy, salt), fx),
+      lerp(hash(ix, iy + 1, salt), hash(ix + 1, iy + 1, salt), fx), fy);
+  }
+  function makeTerrain() {
+    tiles = [];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const elevation = noise(x, y, 9, 1) * .55 + noise(x, y, 4, 2) * .3 + noise(x, y, 2, 3) * .15;
+      const riverCenter = 27.3 + Math.sin(y * .24) * 1.4 + (noise(0, y, 6, 8) - .5) * 2;
+      const water = Math.abs(x - riverCenter) < 1.05 + noise(x, y, 4, 9) * .5 ||
+        (x < 7 && y < 5 && elevation < .37);
+      tiles.push({ x, y, water, elevation, tree: !water && hash(x, y, 10) < (elevation > .51 ? .32 : .17),
+        flower: hash(x, y, 11), building: null, road: false });
+    }
+    terrain = document.createElement("canvas");
+    terrain.width = canvas.width; terrain.height = canvas.height;
+    const t = terrain.getContext("2d");
+    for (const tile of tiles) {
+      const {x, y, elevation, water} = tile;
+      if (water) {
+        t.fillStyle = elevation > .49 ? "#8abec0" : "#94c8c6";
+      } else {
+        const n = Math.round((elevation - .45) * 35);
+        t.fillStyle = `rgb(${clamp(174 + n, 0, 255)},${clamp(200 + n, 0, 255)},${clamp(151 + n, 0, 255)})`;
+      }
+      t.fillRect(x * S, y * S, S, S);
+      if (water && hash(x, y, 12) > .72) {
+        t.strokeStyle = "#d4e8d855"; t.lineWidth = 1;
+        t.beginPath(); t.moveTo(x * S + 4, y * S + 9); t.lineTo(x * S + 14, y * S + 9); t.stroke();
+      } else if (!water && tile.flower > .9) {
+        t.fillStyle = tile.flower > .97 ? "#f7e6bd" : "#d7dca7";
+        t.fillRect(x * S + 5, y * S + 8, 2, 2); t.fillRect(x * S + 16, y * S + 17, 2, 2);
+      }
+    }
+  }
+  function addRoad(x, y) {
+    if (!inside(x, y)) return false;
+    const tile = tiles[index(x, y)];
+    if (tile.water || tile.building || tile.road) return false;
+    tile.road = true; tile.tree = false; roads.push(index(x, y));
+    return true;
+  }
+  function neighbors(i) {
+    const x = i % W, y = Math.floor(i / W), result = [];
+    for (const [dx, dy] of dirs) {
+      const nx = x + dx, ny = y + dy;
+      if (inside(nx, ny)) result.push(index(nx, ny));
+    }
+    return result;
+  }
+  function growRoad() {
+    // Favor the ends of streets, but occasionally add a side street.
+    const candidates = [];
+    for (const i of roads) {
+      const adjacent = neighbors(i).filter(j => tiles[j].road).length;
+      for (const j of neighbors(i)) {
+        const tile = tiles[j];
+        if (tile.water || tile.road || tile.building) continue;
+        const roadNeighbors = neighbors(j).filter(k => tiles[k].road).length;
+        if (roadNeighbors !== 1) continue;
+        const distance = Math.abs(tile.x - 16) + Math.abs(tile.y - 12);
+        if (distance > 16) continue;
+        candidates.push({j, score: random() * 4 + (adjacent === 1 ? 3 : 0) - distance * .12});
+      }
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    if (!candidates.length) return false;
+    const tile = tiles[candidates[0].j];
+    return addRoad(tile.x, tile.y);
+  }
+  function placeBuilding(type) {
+    const candidates = [];
+    for (const road of roads) for (const i of neighbors(road)) {
+      const tile = tiles[i];
+      if (tile.water || tile.road || tile.building) continue;
+      const nearbyBuildings = neighbors(i).filter(j => tiles[j].building).length;
+      const distance = Math.abs(tile.x - 16) + Math.abs(tile.y - 12);
+      candidates.push({i, road, score: random() * 5 - distance * .35 - nearbyBuildings * .8});
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    if (!candidates.length) return null;
+    const {i, road} = candidates[0];
+    const b = { id: nextId++, tile: i, road, type, color: Math.floor(random() * 5), residents: [] };
+    tiles[i].building = b; tiles[i].tree = false; buildings.push(b);
+    return b;
+  }
+  function addFamily(home) {
+    const workplaces = buildings.filter(b => b.type === "work");
+    if (!workplaces.length) return;
+    const count = 2 + (random() < .35 ? 1 : 0);
+    for (let n = 0; n < count; n++) {
+      const work = workplaces.reduce((best, candidate) =>
+        path(home.tile, candidate.tile).length < path(home.tile, best.tile).length ? candidate : best);
+      const person = { home, work, tile: home.tile, from: home.tile, to: home.tile,
+        depart: 6 + Math.floor(random() * 3), leave: 16 + Math.floor(random() * 3),
+        color: Math.floor(random() * 5), route: [], trail: [home.tile], target: home.tile };
+      home.residents.push(person); citizens.push(person);
+    }
+  }
+  function path(start, end) {
+    if (start === end) return [];
+    const previous = new Int32Array(N).fill(-1), queue = [start];
+    previous[start] = start;
+    for (let q = 0; q < queue.length; q++) {
+      const current = queue[q];
+      for (const next of neighbors(current)) {
+        if (previous[next] !== -1) continue;
+        // A building connects only to its chosen entrance road.
+        const a = tiles[current].building, b = tiles[next].building;
+        const allowed = (tiles[current].road && tiles[next].road) ||
+          (a && a.road === next) || (b && b.road === current);
+        if (!allowed || (b && next !== end)) continue;
+        previous[next] = current;
+        if (next === end) {
+          const route = [];
+          for (let p = end; p !== start; p = previous[p]) route.push(p);
+          return route.reverse();
+        }
+        queue.push(next);
+      }
+    }
+    return [];
+  }
+  function init() {
+    seed = 42; nextId = 0; hour = 8; accumulator = 0;
+    roads = []; buildings = []; citizens = [];
+    makeTerrain();
+    for (let x = 11; x <= 21; x++) addRoad(x, 12);
+    for (let y = 8; y <= 16; y++) addRoad(16, y);
+    placeBuilding("work"); placeBuilding("work");
+    for (let n = 0; n < 5; n++) {
+      const home = placeBuilding("home");
+      if (home) addFamily(home);
+    }
+    updateLabels();
+  }
+  function tick() {
+    hour++;
+    const time = hour % 24;
+    if (time === 5) {
+      const day = Math.floor(hour / 24) + 1;
+      if (day % 2 === 0) for (let n = 0; n < 3; n++) growRoad();
+      if (day % 4 === 0) placeBuilding("work");
+      if (day % 2 === 0) {
+        const home = placeBuilding("home");
+        if (home) addFamily(home);
+      }
+    }
+    for (const person of citizens) {
+      const target = time >= person.depart && time < person.leave ? person.work.tile : person.home.tile;
+      if (target !== person.target && person.tile === person.target) {
+        person.target = target;
+        person.route = path(person.tile, person.target);
+      }
+      person.from = person.tile;
+      person.trail = [person.tile];
+      for (let step = 0; step < 3 && person.route.length; step++) person.trail.push(person.route.shift());
+      person.to = person.trail[person.trail.length - 1];
+      person.tile = person.to;
+    }
+    updateLabels();
+  }
+  function updateLabels() {
+    const h = hour % 24;
+    const period = h < 6 ? "Night" : h < 12 ? "Morning" : h < 17 ? "Afternoon" : h < 20 ? "Evening" : "Night";
+    clock.textContent = `${period} · ${String(h).padStart(2, "0")}:00`;
+    stats.people.textContent = citizens.length;
+    stats.homes.textContent = buildings.filter(b => b.type === "home").length;
+    stats.workplaces.textContent = buildings.filter(b => b.type === "work").length;
+    stats.day.textContent = Math.floor(hour / 24) + 1;
+  }
+  function roundRect(x, y, w, h, r, color) {
+    ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill();
+  }
+  function drawTrees() {
+    for (const tile of tiles) {
+      if (!tile.tree || tile.road || tile.building) continue;
+      const x = tile.x * S + 12 + (hash(tile.x, tile.y, 13) - .5) * 7;
+      const y = tile.y * S + 14 + (hash(tile.x, tile.y, 14) - .5) * 5;
+      const r = 5 + hash(tile.x, tile.y, 15) * 3;
+      ctx.fillStyle = "#536d4b28"; ctx.beginPath(); ctx.ellipse(x + 2, y + 4, r + 1, r * .55, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = hash(tile.x, tile.y, 16) > .5 ? "#6d9667" : "#799e6d";
+      ctx.beginPath(); ctx.arc(x, y - 2, r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#a9c69670"; ctx.beginPath(); ctx.arc(x - 2, y - 4, r * .5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  function drawRoads() {
+    for (const width of [19, 14]) {
+      ctx.strokeStyle = width === 19 ? "#a5ad8b" : "#d7cdb0";
+      ctx.lineWidth = width; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.beginPath();
+      for (const i of roads) {
+        const x = (i % W + .5) * S, y = (Math.floor(i / W) + .5) * S;
+        ctx.moveTo(x, y); ctx.lineTo(x + .01, y);
+        for (const j of neighbors(i)) if (j > i && tiles[j].road) {
+          ctx.moveTo(x, y); ctx.lineTo((j % W + .5) * S, (Math.floor(j / W) + .5) * S);
+        }
+      }
+      ctx.stroke();
+    }
+    for (const b of buildings) {
+      const x = (b.tile % W + .5) * S, y = (Math.floor(b.tile / W) + .5) * S;
+      ctx.strokeStyle = "#d2c8a9"; ctx.lineWidth = 5; ctx.beginPath();
+      ctx.moveTo(x, y); ctx.lineTo((b.road % W + .5) * S, (Math.floor(b.road / W) + .5) * S); ctx.stroke();
+    }
+  }
+  function drawBuilding(b, darkness) {
+    const x = (b.tile % W) * S, y = Math.floor(b.tile / W) * S;
+    const roofs = ["#c77d66", "#b66e61", "#d19672", "#a97865", "#d8a07b"];
+    const workRoofs = ["#758c80", "#718995", "#8d9b7d", "#8b8274", "#879887"];
+    const roof = b.type === "home" ? roofs[b.color] : workRoofs[b.color];
+    roundRect(x + 3, y + 8, 20, 15, 3, "#4e644b35");
+    roundRect(x + 3, y + 5, 19, 16, 2, b.type === "home" ? "#f0e2c6" : "#eee6ce");
+    roundRect(x + 2, y + 4, 21, 10, 2, roof);
+    ctx.strokeStyle = "#ffffff30"; ctx.lineWidth = 1; ctx.beginPath();
+    ctx.moveTo(x + 4, y + 6); ctx.lineTo(x + 21, y + 6); ctx.stroke();
+    ctx.fillStyle = darkness > .25 ? "#ffe5a0" : "#9bb6ae";
+    ctx.fillRect(x + 6, y + 15, 4, 4); ctx.fillRect(x + 15, y + 15, 4, 4);
+    if (b.type === "work") {
+      roundRect(x + 9, y + 1, 7, 4, 1, "#f3eee0");
+      ctx.fillStyle = "#c17d69"; ctx.fillRect(x + 10, y + 2, 5, 1);
+    } else {
+      ctx.fillStyle = "#a76e5e"; ctx.fillRect(x + 16, y + 2, 3, 5);
+    }
+  }
+  function drawCitizen(person, alpha) {
+    if (person.from === person.to && tiles[person.tile].building) return;
+    const progress = alpha * (person.trail.length - 1);
+    const segment = Math.min(Math.floor(progress), person.trail.length - 1);
+    const a = person.trail[segment], b = person.trail[Math.min(segment + 1, person.trail.length - 1)];
+    const x = lerp((a % W + .5) * S, (b % W + .5) * S, progress - segment);
+    const y = lerp((Math.floor(a / W) + .5) * S, (Math.floor(b / W) + .5) * S, progress - segment);
+    const colors = ["#d06858", "#5a7c86", "#e7b66b", "#835e79", "#f0ddbd"];
+    ctx.fillStyle = "#344d3e50"; ctx.beginPath(); ctx.ellipse(x + 1, y + 3, 3, 1.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = colors[person.color]; ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#f4d5ae"; ctx.beginPath(); ctx.arc(x, y - 2, 1.6, 0, Math.PI * 2); ctx.fill();
+  }
+  function render() {
+    const alpha = clamp(accumulator / HOUR_MS, 0, 1);
+    const visualHour = (hour + alpha) % 24;
+    const daylight = clamp((Math.sin((visualHour - 6) / 24 * Math.PI * 2) + .22) / .55, 0, 1);
+    const darkness = 1 - daylight;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(terrain, 0, 0);
+    drawTrees(); drawRoads();
+    for (const b of buildings) drawBuilding(b, darkness);
+    for (const person of citizens) drawCitizen(person, alpha);
+    if (darkness > 0) {
+      ctx.fillStyle = `rgba(38, 57, 78, ${darkness * .48})`;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (darkness > .35) for (const b of buildings) {
+        const x = (b.tile % W) * S, y = Math.floor(b.tile / W) * S;
+        ctx.fillStyle = `rgba(255, 221, 137, ${darkness * .7})`;
+        ctx.fillRect(x + 6, y + 15, 4, 4); ctx.fillRect(x + 15, y + 15, 4, 4);
+      }
+    }
+  }
+  function frame(now) {
+    if (!lastTime) lastTime = now;
+    const elapsed = Math.min(now - lastTime, 250);
+    lastTime = now;
+    if (!paused) {
+      accumulator += elapsed * speed;
+      while (accumulator >= HOUR_MS) { accumulator -= HOUR_MS; tick(); }
+    }
+    render();
+    requestAnimationFrame(frame);
+  }
+  pauseButton.addEventListener("click", () => {
+    paused = !paused;
+    pauseButton.innerHTML = paused ? "▶ &nbsp;Play" : "❚❚ &nbsp;Pause";
+    pauseButton.setAttribute("aria-label", paused ? "Resume simulation" : "Pause simulation");
+  });
+  root.querySelector(".little-city__reset").addEventListener("click", () => {
+    init(); lastTime = 0;
+  });
+  for (const button of root.querySelectorAll("[data-speed]")) button.addEventListener("click", () => {
+    speed = Number(button.dataset.speed);
+    for (const other of root.querySelectorAll("[data-speed]")) other.setAttribute("aria-pressed", String(other === button));
+  });
+  init();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

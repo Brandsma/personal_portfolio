@@ -1,0 +1,953 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Willowmere — a cozy living city</title>
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; }
+  body { display: flex; justify-content: center; }
+  canvas { display: block; width: 800px; max-width: 100%; height: auto; border-radius: 8px; }
+</style>
+</head>
+<body>
+<canvas id="city" width="800" height="600" aria-label="Willowmere, a small simulated town that grows over time"></canvas>
+<script>
+(() => {
+'use strict';
+// =====================================================================
+//  Willowmere — a cozy living city. Single file, no dependencies.
+//  Everything random comes from one seed (42). One tick = one sim hour.
+// =====================================================================
+const W = 800, H = 600, TS = 8, GW = 100, GH = 75, N = GW * GH, SEED = 42;
+const SPD = 12;                      // tiles a citizen walks per tick (hour)
+const TOWN = 'Willowmere';
+
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const rng = mulberry32(SEED);                 // simulation randomness (only used inside ticks / setup)
+const vrng = mulberry32(SEED * 7919 + 1);     // purely cosmetic randomness (smoke, birds)
+const ri = n => Math.floor(rng() * n);
+const pick = a => a[ri(a.length)];
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+const cv = document.getElementById('city'), ctx = cv.getContext('2d');
+function mk(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+// ---------------------------------------------------------------- noise
+function hash2(x, y, s) { let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(s, 1442695041) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296; }
+function vnoise(x, y, s) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = hash2(xi, yi, s), b = hash2(xi + 1, yi, s), c = hash2(xi, yi + 1, s), d = hash2(xi + 1, yi + 1, s);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function fbm(x, y, s, o) { let f = 1, a = 1, sum = 0, n = 0; for (let i = 0; i < o; i++) { sum += a * vnoise(x * f, y * f, s + i * 17); n += a; f *= 2; a *= 0.5; } return sum / n; }
+
+// ---------------------------------------------------------------- terrain
+const SEA = 0.36, SANDL = 0.385, HILL = 0.73, ROCK = 0.82;
+const elevA = new Float32Array(W * H), moistA = new Float32Array(W * H), waterPx = new Uint8Array(W * H);
+const rivX = new Float32Array(H), rivK = new Float32Array(H);
+const riverX = py => 545 + 50 * Math.sin(py * 0.011 + 0.6) + 26 * Math.sin(py * 0.027 + 2.1) + (fbm(py / 90, 7.7, SEED + 50, 2) - 0.5) * 80;
+for (let py = 0; py < H; py++) { rivX[py] = riverX(py); const sl = (riverX(py + 2) - riverX(py - 2)) / 4; rivK[py] = 1 / Math.sqrt(1 + sl * sl); }
+const rivHW = py => 4.6 + py * 0.005;
+function elevAt(px, py) {
+  let e = 0.6 + (fbm(px / 190, py / 190, SEED, 5) - 0.5) * 1.0;
+  const g = px / W * 0.55 + py / H * 0.95;
+  e -= 0.6 * sstep(0.92, 1.4, g);          // the sea lies to the south-east
+  e += 0.07 * sstep(0.7, 0.1, g);            // gentle uplands to the north-west
+  return e;
+}
+const terrainC = mk(W, H);
+(function buildTerrain() {
+  for (let py = 0, i = 0; py < H; py++) for (let px = 0; px < W; px++, i++) {
+    elevA[i] = elevAt(px, py);
+    moistA[i] = fbm(px / 120, py / 120, SEED + 100, 3);
+  }
+  const g = terrainC.getContext('2d'), img = g.createImageData(W, H), d = img.data;
+  const DEEP = [58, 120, 162], SHAL = [116, 182, 198], FOAM = [196, 228, 226], SAND = [229, 214, 164],
+    G1 = [160, 204, 112], G2 = [116, 174, 92], HIL = [140, 164, 106], RCK = [160, 154, 140];
+  const mix = (a, b, t, o) => { o[0] = a[0] + (b[0] - a[0]) * t; o[1] = a[1] + (b[1] - a[1]) * t; o[2] = a[2] + (b[2] - a[2]) * t; };
+  const c = [0, 0, 0], c2 = [0, 0, 0];
+  for (let py = 0, i = 0; py < H; py++) {
+    const hw = rivHW(py);
+    for (let px = 0; px < W; px++, i++) {
+      const e = elevA[i], m = moistA[i], rd = Math.abs(px - rivX[py]) * rivK[py];
+      const water = e < SEA || rd < hw;
+      let sh = 1;
+      if (water) {
+        waterPx[i] = 1;
+        const dep = Math.max(e < SEA ? (SEA - e) : 0, rd < hw ? (1 - rd / hw) * 0.045 : 0);
+        mix(SHAL, DEEP, clamp(dep / 0.13, 0, 1), c);
+        if (dep < 0.006) mix(c, FOAM, 0.55, c);
+        sh = 1 + (vnoise(px / 9, py / 5, 3) - 0.5) * 0.06;
+      } else {
+        mix(G1, G2, sstep(0.36, 0.66, m), c);
+        if (e > HILL - 0.07) mix(c, HIL, sstep(HILL - 0.07, HILL + 0.03, e), c);
+        if (e > ROCK - 0.04) mix(c, RCK, sstep(ROCK - 0.04, ROCK + 0.03, e), c);
+        const bank = Math.min(sstep(SANDL + 0.012, SANDL - 0.004, e) + 0, 1), rb = rd < hw + 3.5 ? 1 - (rd - hw) / 3.5 : 0;
+        const sa = Math.max(bank, rb * 0.8);
+        if (sa > 0) { mix(c, SAND, sa, c2); c[0] = c2[0]; c[1] = c2[1]; c[2] = c2[2]; }
+        const x0 = px > 0 ? i - 1 : i, y0 = py > 0 ? -W : 0, x1 = px < W - 1 ? 1 : 0, y1 = py < H - 1 ? W : 0;
+        sh = 1 + clamp((elevA[x0 + y0] - elevA[i + x1 + y1]) * 22, -0.16, 0.16);
+        sh += (hash2(px, py, 7) - 0.5) * 0.045;
+      }
+      d[i * 4] = c[0] * sh; d[i * 4 + 1] = c[1] * sh; d[i * 4 + 2] = c[2] * sh; d[i * 4 + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+})();
+
+// tile classification
+const WATERK = 0, SANDK = 1, GRASSK = 2, HILLK = 3, ROCKK = 4;
+const tK = new Uint8Array(N), tWet = new Uint8Array(N), buildable = new Uint8Array(N), tE = new Float32Array(N);
+for (let ty = 0; ty < GH; ty++) for (let tx = 0; tx < GW; tx++) {
+  const t = tx + ty * GW; let wc = 0;
+  for (let a = 1; a < 8; a += 3) for (let b = 1; b < 8; b += 3) wc += waterPx[(tx * 8 + a) + (ty * 8 + b) * W];
+  const e = elevA[(tx * 8 + 4) + (ty * 8 + 4) * W]; tE[t] = e;
+  tWet[t] = wc >= 3 ? 1 : 0;
+  tK[t] = wc >= 5 ? WATERK : e < SANDL ? SANDK : e > ROCK ? ROCKK : e > HILL ? HILLK : GRASSK;
+  buildable[t] = (wc === 0 && e >= SANDL + 0.004 && e < ROCK - 0.03) ? 1 : 0;
+}
+// distance to water (in tiles, capped) for "nice view" scoring
+const wDist = new Uint8Array(N).fill(99);
+(function () { const q = []; for (let t = 0; t < N; t++) if (tWet[t]) { wDist[t] = 0; q.push(t); }
+  for (let h = 0; h < q.length; h++) { const t = q[h], x = t % GW, y = (t / GW) | 0, d = wDist[t] + 1; if (d > 8) continue;
+    if (x > 0 && wDist[t - 1] > d) { wDist[t - 1] = d; q.push(t - 1); } if (x < GW - 1 && wDist[t + 1] > d) { wDist[t + 1] = d; q.push(t + 1); }
+    if (y > 0 && wDist[t - GW] > d) { wDist[t - GW] = d; q.push(t - GW); } if (y < GH - 1 && wDist[t + GW] > d) { wDist[t + GW] = d; q.push(t + GW); } } })();
+
+// ---------------------------------------------------------------- trees
+const TONES = [['#4c8a48', '#6aa85a'], ['#579649', '#78b663'], ['#44804a', '#5f9e58'], ['#c58d3c', '#dcab55'], ['#356b4a', '#4d8a62'], ['#2f6146', '#447d5a']];
+const treeSprites = [];
+function mkTree(conifer, tone, s) {
+  const c = mk(14, 16), g = c.getContext('2d');
+  g.fillStyle = 'rgba(30,50,30,.26)'; g.beginPath(); g.ellipse(8.5, 11, s + 0.8, s * 0.55, 0, 0, 7); g.fill();
+  if (!conifer) {
+    g.fillStyle = TONES[tone][0]; g.beginPath(); g.arc(7, 8, s, 0, 7); g.fill();
+    g.fillStyle = TONES[tone][1]; g.beginPath(); g.arc(6.2, 7.1, s * 0.62, 0, 7); g.fill();
+  } else {
+    g.fillStyle = TONES[tone][0]; g.beginPath(); g.moveTo(7, 8 - s * 2.1); g.lineTo(7 + s, 11); g.lineTo(7 - s, 11); g.fill();
+    g.fillStyle = TONES[tone][1]; g.beginPath(); g.moveTo(7, 8 - s * 2.1); g.lineTo(7, 11); g.lineTo(7 - s, 11); g.fill();
+  }
+  return c;
+}
+for (let tone = 0; tone < 4; tone++) for (let s = 0; s < 2; s++) treeSprites.push(mkTree(false, tone, 2.6 + s * 0.9));   // 0..7
+for (let tone = 4; tone < 6; tone++) for (let s = 0; s < 2; s++) treeSprites.push(mkTree(true, tone, 2.6 + s * 0.8));   // 8..11
+const trees = [], tileTrees = new Array(N);
+(function () {
+  for (let k = 0; k < 15000; k++) {
+    const px = 2 + rng() * (W - 4), py = 3 + rng() * (H - 5), i = (px | 0) + (py | 0) * W;
+    const e = elevA[i], m = moistA[i];
+    if (waterPx[i] || e < SANDL + 0.008 || e > ROCK) { continue; }
+    const hilly = sstep(HILL - 0.1, HILL + 0.02, e);
+    const p = sstep(0.5, 0.62, m) * 0.9 + 0.035 + hilly * 0.25;
+    if (rng() > p) continue;
+    const conifer = rng() < 0.12 + hilly * 0.75;
+    const sp = conifer ? 8 + ri(4) : (rng() < 0.03 ? 6 + ri(2) : ri(6));
+    const t = ((px / 8) | 0) + ((py / 8) | 0) * GW;
+    const tr = { x: px, y: py, sp, t, alive: true };
+    trees.push(tr); (tileTrees[t] || (tileTrees[t] = [])).push(tr);
+  }
+  trees.sort((a, b) => a.y - b.y);
+})();
+function killTrees(t) { const a = tileTrees[t]; if (a) { for (const tr of a) tr.alive = false; tileTrees[t] = null; } }
+
+// ---------------------------------------------------------------- road lattice
+// Streets may only run along a loose lattice (every 5th tile); which pieces actually get
+// built, and when, is decided by the growth rules below.
+const NXn = 20, NYn = 15, nodeX = i => 2 + 5 * i, nodeY = j => 2 + 5 * j;
+const road = new Uint8Array(N), paved = new Uint8Array(N), occ = new Int16Array(N).fill(-1);
+const segs = [], segH = [], segV = [];
+function mkSeg(hz, i, j) {
+  const tiles = []; let water = 0, bad = false;
+  for (let k = 0; k <= 5; k++) {
+    const x = nodeX(i) + (hz ? k : 0), y = nodeY(j) + (hz ? 0 : k), t = x + y * GW; tiles.push(t);
+    if (tK[t] === ROCKK) bad = true;
+    if (tWet[t]) { water++; if (k === 0 || k === 5) bad = true; }
+  }
+  if (water > 4) bad = true;
+  const s = { hz, i, j, tiles, ok: !bad && rng() > 0.06, bridge: water > 0, st: 0, mx: nodeX(i) + (hz ? 2.5 : 0), my: nodeY(j) + (hz ? 0 : 2.5) };
+  segs.push(s); return s;
+}
+for (let j = 0; j < NYn; j++) for (let i = 0; i < NXn - 1; i++) segH[i + j * NXn] = mkSeg(true, i, j);
+for (let j = 0; j < NYn - 1; j++) for (let i = 0; i < NXn; i++) segV[i + j * NXn] = mkSeg(false, i, j);
+function nodeSegs(i, j) { const o = [];
+  if (i > 0) o.push([segH[i - 1 + j * NXn], i - 1, j]); if (i < NXn - 1) o.push([segH[i + j * NXn], i + 1, j]);
+  if (j > 0) o.push([segV[i + (j - 1) * NXn], i, j - 1]); if (j < NYn - 1) o.push([segV[i + j * NXn], i, j + 1]); return o; }
+function buildSegNow(s) { s.st = 2; for (const t of s.tiles) { road[t] = tWet[t] ? 2 : 1; killTrees(t); } }
+
+// pick the town centre: lots of buildable land around, close to the river
+let CI = 10, CJ = 7;
+(function () {
+  let best = -1e9;
+  for (let j = 3; j < NYn - 3; j++) for (let i = 3; i < NXn - 3; i++) {
+    const x = nodeX(i), y = nodeY(j); if (!buildable[x + y * GW]) continue;
+    let c = 0; for (let yy = y - 13; yy <= y + 13; yy++) for (let xx = x - 13; xx <= x + 13; xx++) if (xx >= 0 && yy >= 0 && xx < GW && yy < GH && buildable[xx + yy * GW]) c++;
+    const rdx = Math.abs(x * 8 - rivX[y * 8]) / 8;
+    let s = c + (rdx > 5 && rdx < 13 ? 90 : 0) - Math.hypot(i - 9.5, j - 7) * 12;
+    const ns = nodeSegs(i, j).filter(a => a[0].ok).length; if (ns < 3) s -= 200;
+    if (s > best) { best = s; CI = i; CJ = j; }
+  }
+})();
+const CX = nodeX(CI), CY = nodeY(CJ);
+
+// the old country road: connects the hamlet to the edge of the map (newcomers arrive along it)
+const GATE = { id: 8191, door: [CX, CY], ax: CX * 8 + 4, ay: CY * 8 + 4, name: 'the road', kind: 'gate' };
+(function () {
+  const prev = new Map(), q = [[CI, CJ]]; prev.set(CI + CJ * NXn, null); let goal = null;
+  const stubOK = (i, j) => {
+    const x = nodeX(i), y = nodeY(j), ts = [];
+    if (i === 0) ts.push([0, y], [1, y]); else if (j === 0) ts.push([x, 0], [x, 1]); else if (i === NXn - 1) ts.push([98, y], [99, y]); else if (j === NYn - 1) ts.push([x, 73], [x, 74]); else return null;
+    for (const p of ts) { const t = p[0] + p[1] * GW; if (tWet[t] || tK[t] === ROCKK) return null; } return ts;
+  };
+  for (let h = 0; h < q.length && !goal; h++) {
+    const [i, j] = q[h]; const st = stubOK(i, j);
+    if (st) { goal = { i, j, st }; break; }
+    for (const [s, ni, nj] of nodeSegs(i, j)) { if (!s.ok || prev.has(ni + nj * NXn)) continue; prev.set(ni + nj * NXn, [i, j, s]); q.push([ni, nj]); }
+  }
+  for (const [s] of nodeSegs(CI, CJ)) if (s.ok) buildSegNow(s);
+  if (goal) {
+    let k = goal.i + goal.j * NXn; while (prev.get(k)) { const [pi, pj, s] = prev.get(k); buildSegNow(s); k = pi + pj * NXn; }
+    for (const p of goal.st) { road[p[0] + p[1] * GW] = 1; killTrees(p[0] + p[1] * GW); }
+    const e = goal.i === 0 ? goal.st[0] : goal.j === 0 ? goal.st[0] : goal.st[1];
+    GATE.door = e; GATE.ax = e[0] * 8 + 4 + (goal.i === 0 ? -14 : goal.i === NXn - 1 ? 14 : 0); GATE.ay = e[1] * 8 + 4 + (goal.j === 0 && goal.i !== 0 ? -14 : goal.j === NYn - 1 ? 14 : 0);
+  }
+})();
+
+// lighthouse on the most exposed bit of coast
+let LIGHT = null;
+(function () {
+  let best = 24;
+  for (let y = 4; y < GH - 4; y++) for (let x = 4; x < GW - 4; x++) {
+    const t = x + y * GW; if (tWet[t] || road[t] || x % 5 === 2 || y % 5 === 2 || tE[t] > SANDL + 0.05 || tK[t] === WATERK) continue;
+    let c = 0; for (let b = -4; b <= 4; b++) for (let a = -4; a <= 4; a++) if (tE[t + a + b * GW] < SEA - 0.03) c++;
+    if (c > best) { best = c; LIGHT = { x: x * 8 + 4, y: y * 8 + 4, t }; }
+  }
+  if (LIGHT) { buildable[LIGHT.t] = 0; killTrees(LIGHT.t); }
+})();
+
+// ---------------------------------------------------------------- names
+const FIRST = ['Ada', 'Bram', 'Clara', 'Dev', 'Elsie', 'Finn', 'Greta', 'Hugo', 'Ines', 'Jonas', 'Kiki', 'Lars', 'Mina', 'Nico', 'Olive', 'Pim', 'Quinn', 'Rosa', 'Sven', 'Tilda', 'Uma', 'Viktor', 'Wren', 'Xavi', 'Yara', 'Zeno', 'Amara', 'Bo', 'Cleo', 'Dario', 'Edda', 'Felix', 'Gus', 'Hana', 'Idris', 'Juno', 'Kofi', 'Lotte', 'Marek', 'Nell', 'Otto', 'Priya', 'Rafi', 'Saskia', 'Teo', 'Una', 'Vera', 'Wim', 'Yuki', 'Zofia'];
+const SUR = ['Alder', 'Birch', 'Brandt', 'Castellan', 'Dunmore', 'Eklund', 'Fairweather', 'Greaves', 'Hartley', 'Ibarra', 'Jansen', 'Kowalski', 'Lindqvist', 'Marlowe', 'Nakamura', 'Okafor', 'Pemberton', 'Quill', 'Rasmussen', 'Sato', 'Thackeray', 'Umber', 'Visser', 'Whitlock', 'Yilmaz', 'Zeller', 'Abara', 'Bellweather', 'Cobb', 'Devries', 'Elmwood', 'Finch', 'Gallo', 'Hollis', 'Iverson', 'Juniper', 'Kettle', 'Lark', 'Moss', 'Nettle'];
+const HN = ['North Row', 'Heron Way', 'Quarry Lane', 'Orchard Row', 'Chapel Street', 'Mill Lane', 'High Street', 'Market Street', 'Tanner Row', 'Willow Walk', 'Harbour Road', 'Saltmarsh Lane', 'Gull Street', 'Shore Road', 'South Row'];
+const VN = ['West End', 'Bramble Lane', 'Fox Lane', 'Cooper Street', 'Baker Street', 'Lantern Lane', 'Old Road', 'Chestnut Avenue', 'Bell Street', 'Meadow Lane', 'Cobble Street', 'Rosemary Lane', 'Ferry Road', 'Bridge Street', 'River Walk', 'Weaver Street', 'Kiln Lane', 'Dove Street', 'Pier Road', 'East End'];
+const streetOf = d => (d[1] % 5 === 2) ? HN[clamp(((d[1] - 2) / 5) | 0, 0, 14)] : VN[clamp(((d[0] - 2) / 5) | 0, 0, 19)];
+const TAVERNS = ['The Fox & Fiddle', 'The Drowsy Otter', 'The Lantern Inn', 'The Copper Stag', 'The Merry Heron', 'The Old Anchor'];
+const CAFES = ['The Copper Kettle', 'Bluebird Café', 'Crumb & Cup', 'The Honey Pot', 'Marigold Tearoom', 'Sunday Café'];
+const PARKN = ['Willow', 'Linden', 'Heron', 'Foxglove', 'Mulberry', 'Clover', 'Rowan', 'Lavender', 'Bluebell', 'Chestnut', 'Hazel', 'Primrose'];
+
+// ---------------------------------------------------------------- buildings
+const K = {
+  house: { w: 2, h: 2, bt: 9, label: 'Home' },
+  shop: { w: 2, h: 2, bt: 9, jobs: 2, ws: 9, we: 18, label: 'Shop' },
+  workshop: { w: 2, h: 2, bt: 10, jobs: 3, ws: 8, we: 17, label: 'Workshop', role: 'Artisan' },
+  office: { w: 2, h: 2, bt: 16, jobs: 6, ws: 9, we: 17, label: 'Office', role: 'Clerk' },
+  factory: { w: 4, h: 2, bt: 22, jobs: 9, ws: 7, we: 16, label: 'Works', role: 'Mill hand' },
+  farm: { w: 4, h: 4, bt: 12, jobs: 3, ws: 6, we: 15, label: 'Farm', role: 'Farmer' },
+  park: { w: 2, h: 2, bt: 6, label: 'Park' },
+  plaza: { w: 4, h: 2, bt: 10, label: 'Market square' },
+  school: { w: 4, h: 2, bt: 20, jobs: 3, ws: 8, we: 16, label: 'School', role: 'Teacher' },
+  church: { w: 2, h: 2, bt: 20, jobs: 1, ws: 8, we: 13, label: 'Chapel', role: 'Vicar' },
+  hall: { w: 4, h: 2, bt: 26, jobs: 4, ws: 9, we: 17, label: 'Town hall', role: 'Town clerk' },
+  clinic: { w: 2, h: 2, bt: 16, jobs: 3, ws: 8, we: 18, label: 'Clinic', role: 'Nurse' },
+  library: { w: 2, h: 2, bt: 16, jobs: 2, ws: 10, we: 18, label: 'Library', role: 'Librarian' },
+  fire: { w: 2, h: 2, bt: 14, jobs: 2, ws: 8, we: 18, label: 'Fire station', role: 'Firefighter' }
+};
+const SUB = {
+  grocer: { ws: 8, we: 18, role: 'Grocer', col: '#5f9e5a', label: 'Grocery' }, bakery: { ws: 5, we: 14, role: 'Baker', col: '#d98a4a', label: 'Bakery' },
+  cafe: { ws: 7, we: 17, role: 'Barista', col: '#c8574d', label: 'Café' }, tavern: { ws: 15, we: 23, role: 'Innkeeper', col: '#7a5540', label: 'Tavern' },
+  bookshop: { ws: 10, we: 18, role: 'Bookseller', col: '#4f7fa8', label: 'Bookshop' }, florist: { ws: 9, we: 17, role: 'Florist', col: '#d77aa3', label: 'Florist' },
+  tailor: { ws: 9, we: 17, role: 'Tailor', col: '#8a6bb0', label: 'Tailor' }, toys: { ws: 10, we: 18, role: 'Toymaker', col: '#e0b23c', label: 'Toy shop' }
+};
+const SUBORDER = ['grocer', 'bakery', 'cafe', 'tavern', 'bookshop', 'florist', 'bakery', 'cafe', 'tailor', 'grocer', 'toys', 'tavern'];
+const WALLS = ['#f3e6c8', '#efe0d0', '#e8d7b9', '#f7efe0', '#ead3c2', '#e3dcc8'];
+const ROOFS = [['#cf6f55', '#b5573f'], ['#c8674b', '#a94f39'], ['#9a7868', '#7f6052'], ['#7f93a6', '#657a8d'], ['#7aa372', '#5f8a5a'], ['#d6a850', '#bb8d3c']];
+
+const buildings = [], sites = [], citizens = [], leis = [], schools = [], cnt = {};
+let church = null, plazaB = null, dirty = true, lightDirty = true;
+let T = 5, hour = 5, day = 0, raining = false, rainDay = false, rainS = 0, rainE = 0;
+const worksToday = (b, wd) => b.kind === 'shop' ? (b.sub === 'tavern' || wd !== 6) : b.kind === 'farm' ? wd !== 6 : (b.kind === 'church' || b.kind === 'clinic' || b.kind === 'fire') ? true : wd < 5;
+
+const logs = [];
+function log(s) { logs.push({ s, t: performance.now() }); if (logs.length > 30) logs.shift(); }
+
+function lotFree(tx, ty, w, h) { for (let y = ty; y < ty + h; y++) for (let x = tx; x < tx + w; x++) { const t = x + y * GW; if (occ[t] >= 0 || road[t] || !buildable[t]) return false; } return true; }
+function findDoor(tx, ty, w, h) {
+  const cx = tx + (w - 1) / 2, cy = ty + (h - 1) / 2; let best = null, bs = 1e9;
+  const tr = (x, y, pen) => { if (x < 0 || y < 0 || x >= GW || y >= GH || !road[x + y * GW]) return; const s = pen + Math.abs(x - cx) + Math.abs(y - cy); if (s < bs) { bs = s; best = [x, y]; } };
+  for (let x = tx; x < tx + w; x++) { tr(x, ty + h, 0); tr(x, ty - 1, 3); }
+  for (let y = ty; y < ty + h; y++) { tr(tx - 1, y, 2); tr(tx + w, y, 2); }
+  return best;
+}
+function eachLot(w, h, fn) {
+  for (let bj = 0; bj < NYn - 1; bj++) for (let bi = 0; bi < NXn - 1; bi++) {
+    const x0 = 3 + 5 * bi, y0 = 3 + 5 * bj;
+    for (let oy = 0; oy + h <= 4; oy += 2) for (let ox = 0; ox + w <= 4; ox += 2) {
+      const tx = x0 + ox, ty = y0 + oy; if (!lotFree(tx, ty, w, h)) continue;
+      const door = findDoor(tx, ty, w, h); if (door) fn(tx, ty, door);
+    }
+  }
+}
+function chooseLot(w, h, score) {
+  let best = null, bs = -1e8;
+  eachLot(w, h, (tx, ty, door) => { const cx = tx + w / 2, cy = ty + h / 2, d = Math.hypot(cx - CX - 0.5, cy - CY - 0.5); const s = score(d, cx, cy, tx, ty); if (s > bs) { bs = s; best = { tx, ty, w, h, door }; } });
+  return best;
+}
+function near(cx, cy, r, test) { let c = 0; for (const b of buildings) if (test(b) && Math.abs(b.tx + b.w / 2 - cx) <= r && Math.abs(b.ty + b.h / 2 - cy) <= r) c++; return c; }
+const townR = () => Math.min(27, 6.5 + Math.sqrt(citizens.length) * 1.55);
+const POPCAP = 640;                  // the valley only has room for so many
+const isInd = b => b.kind === 'factory' || b.kind === 'workshop';
+const isHouse = b => b.kind === 'house', isPark = b => b.kind === 'park', isShop = b => b.kind === 'shop', isSchool = b => b.kind === 'school';
+
+function place(kind, lot, sub, instant) {
+  const k = K[kind], b = { id: buildings.length, kind, sub: sub || null, tx: lot.tx, ty: lot.ty, w: lot.w, h: lot.h, door: lot.door, level: 1, done: false, p: 0, bt: k.bt * 0.7 * (lot.w * lot.h > 4 && kind === 'park' ? 1.6 : 1), upg: null, fam: [], workers: [], jobs: k.jobs || 0, homes: kind === 'house' ? 1 : 0, n: 0, aw: 0, v: ri(4), born: day, ws: k.ws, we: k.we, wv: null };
+  if (sub) { b.ws = SUB[sub].ws; b.we = SUB[sub].we; }
+  const rf = pick(ROOFS); b.c1 = pick(WALLS); b.c2 = rf[0]; b.c3 = rf[1];
+  if (sub) b.c2 = SUB[sub].col;
+  const x = b.tx * 8, y = b.ty * 8, d = b.door;
+  b.ax = x + b.w * 4; b.ay = y + b.h * 8 - 3;
+  if (kind === 'park' || kind === 'plaza') b.ay = y + b.h * 4;
+  b.dp = d[1] === b.ty + b.h ? [d[0] * 8 + 4, d[1] * 8] : d[1] === b.ty - 1 ? [d[0] * 8 + 4, d[1] * 8 + 8] : d[0] === b.tx - 1 ? [d[0] * 8 + 8, d[1] * 8 + 4] : [d[0] * 8, d[1] * 8 + 4];
+  const st = streetOf(d), sn = pick(SUR);
+  b.addr = ((d[1] % 5 === 2 ? d[0] : d[1]) * 2 + 1 + (b.id & 1)) + ' ' + st;
+  b.name = kind === 'house' ? b.addr : kind === 'shop' ? (sub === 'tavern' ? TAVERNS[(cnt.tavern = (cnt.tavern || 0) + 1) % TAVERNS.length] : sub === 'cafe' ? CAFES[(cnt.cafe = (cnt.cafe || 0) + 1) % CAFES.length] : sub === 'bakery' ? sn + "'s Bakery" : sub === 'grocer' ? sn + ' & Sons Grocery' : sub === 'bookshop' ? sn + "'s Books" : sub === 'florist' ? 'Petal & Stem (' + sn + ')' : sub === 'tailor' ? sn + ' Tailoring' : sn + "'s Toys")
+    : kind === 'workshop' ? sn + ' ' + pick(['Carpentry', 'Pottery', 'Smithy', 'Bicycle Works', 'Clockmakers', 'Weavers', 'Boatwrights', 'Glassworks'])
+    : kind === 'office' ? sn + ' & ' + pick(SUR) + ' ' + pick(['Surveyors', 'Printing House', 'Savings Bank', 'Post Office', 'Shipping Co.'])
+    : kind === 'factory' ? TOWN + ' ' + pick(['Cannery', 'Brickworks', 'Textile Mill', 'Furniture Works', 'Toy Factory', 'Jam Works'])
+    : kind === 'farm' ? sn + ' Farm' : kind === 'park' ? PARKN[(cnt.park || 0) % PARKN.length] + ' ' + pick(['Park', 'Green', 'Gardens']) : kind === 'plaza' ? 'Market Square'
+    : kind === 'school' ? (cnt.school ? st + ' School' : TOWN + ' School') : kind === 'church' ? "St. Brigid's Chapel" : kind === 'hall' ? TOWN + ' Town Hall' : kind === 'clinic' ? st + ' Clinic' : kind === 'library' ? TOWN + ' Library' : TOWN + ' Fire Brigade';
+  for (let yy = b.ty; yy < b.ty + b.h; yy++) for (let xx = b.tx; xx < b.tx + b.w; xx++) { const t = xx + yy * GW; occ[t] = b.id; killTrees(t); }
+  if (kind !== 'farm') for (let yy = b.ty - 1; yy <= b.ty + b.h; yy++) for (let xx = b.tx - 1; xx <= b.tx + b.w; xx++) { const t = xx + yy * GW; if (road[t]) paved[t] = 1; }
+  cnt[kind] = (cnt[kind] || 0) + 1;
+  buildings.push(b); dirty = true;
+  if (instant) finish(b, true); else sites.push(b);
+  return b;
+}
+function finish(b, silent) {
+  b.done = true; b.p = 1; dirty = true;
+  if (b.kind === 'park' || b.kind === 'plaza' || b.kind === 'shop' || b.kind === 'library') leis.push(b);
+  if (b.kind === 'school') { schools.push(b); for (const c of citizens) c.school = null; }
+  if (b.kind === 'church') church = b;
+  if (b.kind === 'plaza') plazaB = b;
+  if (!silent) {
+    if (b.kind === 'house') log('A new home is ready at ' + b.addr);
+    else if (b.kind === 'park') log(b.name + ' is open — bring a picnic');
+    else log(b.name + ' opened on ' + streetOf(b.door));
+  }
+}
+
+function tryBuild(kind, instant) {
+  const R = townR(), k = K[kind]; let lot = null, sub = null;
+  switch (kind) {
+    case 'house': lot = chooseLot(2, 2, (d, cx, cy, tx, ty) => d > R + 2 ? -1e9 : -d + (wDist[tx + ty * GW] < 5 ? 1.5 : 0) + Math.min(2, near(cx, cy, 6, isPark)) * 1.2 - near(cx, cy, 4, isInd) * 2.5 + rng() * 4.5); break;
+    case 'shop': sub = SUBORDER[(cnt.shop || 0) % SUBORDER.length]; lot = chooseLot(2, 2, (d, cx, cy) => d > R ? -1e9 : -d * 0.35 + Math.min(8, near(cx, cy, 6, isHouse)) * 0.5 - near(cx, cy, 5, isShop) * 1.6 + rng() * 3); break;
+    case 'workshop': lot = chooseLot(2, 2, d => d > R + 3 ? -1e9 : -Math.abs(d - R * 0.6) * 1.2 + rng() * 4); break;
+    case 'office': lot = chooseLot(2, 2, d => d > R ? -1e9 : -d * 1.4 + rng() * 3); break;
+    case 'factory': lot = chooseLot(4, 2, (d, cx, cy) => (d < R * 0.55 || d > R + 10) ? -1e9 : -Math.abs(d - R * 0.9) - near(cx, cy, 5, isHouse) * 0.6 + rng() * 3); break;
+    case 'farm': lot = chooseLot(4, 4, d => (d < Math.max(8, R * 0.8) || d > R + 14) ? -1e9 : -Math.abs(d - (R + 3)) + rng() * 4); break;
+    case 'park': {
+      const sz = rng() < 0.55 ? [[4, 2], [2, 2]] : citizens.length > 110 && rng() < 0.4 ? [[4, 4], [4, 2], [2, 2]] : [[2, 2]];
+      for (const [w, h] of sz) { lot = chooseLot(w, h, (d, cx, cy, tx, ty) => d > R ? -1e9 : -d * 0.8 + (wDist[tx + ty * GW] < 4 ? 2 : 0) + near(cx, cy, 6, isHouse) * 0.3 - near(cx, cy, 9, isPark) * 4 + rng() * 3); if (lot) break; }
+      break; }
+    case 'plaza': lot = chooseLot(4, 2, d => -d * 3 + rng()) || chooseLot(2, 2, d => -d * 3 + rng()); break;
+    case 'school': lot = chooseLot(4, 2, (d, cx, cy) => -d * 0.3 + Math.min(14, near(cx, cy, 9, isHouse)) * 0.5 - near(cx, cy, 16, isSchool) * 30 + rng() * 2); break;
+    case 'hall': lot = chooseLot(4, 2, d => -d * 2.5 + rng() * 3); break;
+    default: lot = chooseLot(2, 2, d => -d * 1.6 + rng() * 4);
+  }
+  if (!lot) return null;
+  return place(kind, lot, sub, instant);
+}
+
+// ---------------------------------------------------------------- pathfinding (BFS on road tiles, cached)
+const bfsPrev = new Int32Array(N), bfsStamp = new Int32Array(N), bfsQ = new Int32Array(N); let stamp = 0;
+const rcache = new Map();
+function route(a, b) {
+  const key = a.id * 8192 + b.id; let p = rcache.get(key); if (p) return p;
+  const s = a.door[0] + a.door[1] * GW, e = b.door[0] + b.door[1] * GW; stamp++;
+  let qh = 0, qt = 0, found = s === e; bfsQ[qt++] = e; bfsStamp[e] = stamp; bfsPrev[e] = -1;
+  while (qh < qt && !found) {
+    const t = bfsQ[qh++], x = t % GW;
+    for (let k = 0; k < 4; k++) {
+      const n = k === 0 ? t - 1 : k === 1 ? t + 1 : k === 2 ? t - GW : t + GW;
+      if ((k === 0 && x === 0) || (k === 1 && x === GW - 1) || n < 0 || n >= N) continue;
+      if (road[n] && bfsStamp[n] !== stamp) { bfsStamp[n] = stamp; bfsPrev[n] = t; if (n === s) { found = true; break; } bfsQ[qt++] = n; }
+    }
+  }
+  if (!found) return null;
+  const pts = [a.ax, a.ay];
+  for (let t = s; t !== -1; t = bfsPrev[t]) pts.push((t % GW) * 8 + 4, ((t / GW) | 0) * 8 + 4);
+  pts.push(b.ax, b.ay);
+  p = new Float32Array(pts); rcache.set(key, p); return p;
+}
+
+// ---------------------------------------------------------------- citizens
+const SHIRTS = ['#d9534f', '#e8a33d', '#4f8fc0', '#6aa85a', '#b06bb0', '#e07a9a', '#3fa7a0', '#f0e2c0', '#8a6bb0', '#c96f3f', '#5b6fb5', '#e4c94a'];
+const SKIN = ['#f1c9a5', '#e0ac7e', '#c68c5e', '#9c6a43', '#6f4a2f', '#f6d7bd'];
+const HAIR = ['#3b2a20', '#5a3e2b', '#8a5a34', '#c9a04a', '#222', '#a8a29a', '#b5522f'];
+function mkCitizen(home, sur, kind) {
+  const c = { id: citizens.length, first: pick(FIRST), sur, kid: kind === 'kid', elder: kind === 'elder', home, work: null, role: kind === 'kid' ? 'Child' : kind === 'elder' ? 'Retired' : 'Looking for work',
+    loc: home, act: 'home', path: null, pd: 0, ppd: 0, dest: null, destAct: null, isNew: false, until: 0, wDay: -1, dep: 6, school: null,
+    wake: 5 + ri(3), bed: 22 + ri(3), ox: (rng() - 0.5) * 5, oy: (rng() - 0.5) * 5, r1: rng(), r2: rng(),
+    col: pick(SHIRTS), skin: pick(SKIN), hair: kind === 'elder' ? '#d8d4cc' : pick(HAIR), age: kind === 'kid' ? 4 + ri(11) : kind === 'elder' ? 66 + ri(20) : 20 + ri(42), vis: false, sx: 0, sy: 0 };
+  if (c.kid) c.bed = 20 + ri(2);
+  citizens.push(c); return c;
+}
+function newFamily(home, atHome) {
+  const sur = pick(SUR), fam = { sur, m: [] }, r = rng();
+  if (r < 0.14) { fam.m.push(mkCitizen(home, sur, 'elder')); if (rng() < 0.6) fam.m.push(mkCitizen(home, sur, 'elder')); }
+  else { fam.m.push(mkCitizen(home, sur, 'adult')); if (rng() < 0.72) fam.m.push(mkCitizen(home, sur, 'adult')); const kids = rng() < 0.55 ? 1 + ri(2) : 0; for (let i = 0; i < kids; i++) fam.m.push(mkCitizen(home, sur, 'kid')); }
+  home.fam.push(fam);
+  if (!atHome) {
+    fam.m.forEach((c, i) => { c.loc = null; c.isNew = true; go(c, home, 'home'); c.pd = c.ppd = -i * 0.7; });
+    log((fam.m.length > 1 ? 'The ' + sur + ' family are' : fam.m[0].first + ' ' + sur + ' is') + ' moving in to ' + home.addr);
+  }
+  return fam;
+}
+function go(c, dest, act) {
+  const from = c.loc || GATE;
+  if (from === dest) { c.act = act; return; }
+  const p = route(from, dest);
+  if (!p) { c.loc = dest; c.act = act; return; }
+  c.path = p; c.ppd = 0; c.pd = Math.min(p.length / 2 - 1, SPD); c.dest = dest; c.destAct = act; c.loc = null; c.act = 'walk';
+}
+function openNow(b) { if (b.kind === 'park' || b.kind === 'plaza') return hour >= 7 && hour < 21; return worksToday(b, day % 7) && hour >= b.ws + 1 && hour < b.we - 1; }
+function pickLeisure(c) {
+  const from = c.loc || c.home, wd = day % 7;
+  if (plazaB && wd === 5 && hour >= 9 && hour <= 14 && from !== plazaB && rng() < 0.5) return plazaB;
+  let best = null, bd = 1e9;
+  if (leis.length) for (let k = 0; k < 4; k++) {
+    const b = leis[ri(leis.length)]; if (b === from || !openNow(b) || (c.kid && b.sub === 'tavern')) continue;
+    let d = Math.abs(b.door[0] - from.door[0]) + Math.abs(b.door[1] - from.door[1]); if (d > 20) continue; d += rng() * 10;
+    if (b.kind === 'park') d -= (c.kid || c.elder) ? 12 : 4; if (b.sub === 'tavern' && hour >= 17) d -= 8;
+    if (d < bd) { bd = d; best = b; }
+  }
+  if ((!best || rng() < 0.12) && citizens.length > 6) { const f = citizens[ri(citizens.length)].home; if (f !== c.home && f.done && f !== from && Math.abs(f.door[0] - from.door[0]) + Math.abs(f.door[1] - from.door[1]) < 22) best = f; }
+  return best;
+}
+const mdist = (a, b) => Math.abs(a.door[0] - b.door[0]) + Math.abs(a.door[1] - b.door[1]);
+function setJob(c, b) {
+  c.work = b; b.workers.push(c);
+  c.role = b.kind === 'shop' ? SUB[b.sub].role : b.kind === 'hall' && b.workers.length === 1 ? 'Mayor' : b.kind === 'clinic' && b.workers.length === 1 ? 'Doctor' : K[b.kind].role;
+  const p = route(c.home, b); c.dep = Math.max(b.ws <= 6 ? 4 : 5, b.ws - (p ? Math.ceil((p.length / 2 - 1) / SPD) : 1));
+  c.wake = Math.min(5 + (c.id % 3), c.dep); c.bed = 22 + (c.id % 3); if (b.sub === 'tavern') { c.bed = 24; c.wake = 8; }
+}
+function assignJobs() {
+  for (const c of citizens) {
+    if (c.kid || c.elder || c.work || c.isNew) continue;
+    let best = null, bd = 1e9;
+    for (const b of buildings) { if (!b.done || b.workers.length >= b.jobs) continue; const d = mdist(b, c.home); if (d < bd) { bd = d; best = b; } }
+    if (best) setJob(c, best);
+  }
+}
+// People drift towards jobs closer to home: now and then two neighbours-at-a-distance trade places.
+function swapJobs() {
+  const ws = citizens.filter(c => c.work && c.act === 'home'); if (ws.length < 2) return;
+  for (let k = 0; k < ws.length * 2; k++) {
+    const a = ws[ri(ws.length)], b = ws[ri(ws.length)]; if (a === b || a.work === b.work) continue;
+    if (mdist(a.home, b.work) + mdist(b.home, a.work) + 3 < mdist(a.home, a.work) + mdist(b.home, b.work)) {
+      const wa = a.work, wb = b.work; wa.workers.splice(wa.workers.indexOf(a), 1); wb.workers.splice(wb.workers.indexOf(b), 1); setJob(a, wb); setJob(b, wa);
+    }
+  }
+}
+function tickCitizen(c) {
+  if (c.path) {
+    const L = c.path.length / 2 - 1;
+    if (c.pd >= L) { c.loc = c.dest; c.act = c.destAct; c.path = null; c.dest = null; if (c.act === 'leisure') c.until = T + 1 + ri(3); c.isNew = false; }
+    else { c.ppd = c.pd; c.pd = Math.min(L, c.pd + SPD); return; }
+  }
+  const wd = day % 7;
+  switch (c.act) {
+    case 'home': {
+      if (c.work) { if (c.wDay !== day && worksToday(c.work, wd) && hour >= c.dep && hour < c.work.we - 1) { c.wDay = day; go(c, c.work, 'work'); return; } }
+      else if (c.kid && wd < 5 && schools.length && c.wDay !== day) {
+        if (!c.school) { let bd = 1e9; for (const s of schools) { const d = Math.abs(s.door[0] - c.home.door[0]) + Math.abs(s.door[1] - c.home.door[1]); if (d < bd) { bd = d; c.school = s; } }
+          const p = route(c.home, c.school); c.dep = Math.max(6, 8 - (p ? Math.ceil((p.length / 2 - 1) / SPD) : 1)); c.wake = Math.min(c.wake, c.dep); }
+        if (hour >= c.dep && hour < 12) { c.wDay = day; go(c, c.school, 'school'); return; }
+      }
+      if (hour < 8 || hour > 18 || raining || hour >= c.bed - 1) return;
+      if (c.wDay !== day && ((c.work && worksToday(c.work, wd) && hour < c.work.we - 1) || (c.kid && wd < 5 && schools.length && hour < 12))) return;
+      if (wd === 6 && hour === 9 && church && rng() < 0.3) { go(c, church, 'leisure'); return; }
+      if (rng() < (c.wDay === day ? 0.06 : 0.13)) { const pl = pickLeisure(c); if (pl) go(c, pl, 'leisure'); }
+      return; }
+    case 'work':
+      if (hour >= c.work.we || hour < c.work.ws - 4) { const pl = (!raining && hour < 19 && rng() < 0.4) ? pickLeisure(c) : null; go(c, pl || c.home, pl ? 'leisure' : 'home'); }
+      return;
+    case 'school':
+      if (hour >= 15 || hour < 6) { const pl = (!raining && rng() < 0.55) ? pickLeisure(c) : null; go(c, pl || c.home, pl ? 'leisure' : 'home'); }
+      return;
+    case 'leisure':
+      if (T >= c.until || hour >= (c.loc.sub === 'tavern' ? 22 : 20) || hour < 6 || raining) { const pl = (!raining && hour < 18 && rng() < 0.25) ? pickLeisure(c) : null; go(c, pl || c.home, pl ? 'leisure' : 'home'); }
+      return;
+  }
+}
+function statusOf(c) {
+  if (c.act === 'walk') return c.destAct === 'work' ? 'Walking to work' : c.destAct === 'home' ? (c.isNew ? 'Just arrived — walking to the new home' : 'Walking home') : c.destAct === 'school' ? 'Walking to school' : c.dest.kind === 'house' ? 'Off to visit friends' : 'Heading to ' + c.dest.name;
+  if (c.act === 'home') return (hour >= c.bed || hour < c.wake) ? 'Asleep at home' : 'At home';
+  if (c.act === 'work') return 'Working at ' + c.work.name;
+  if (c.act === 'school') return 'In class at ' + c.loc.name;
+  const b = c.loc;
+  return b.kind === 'park' ? (c.kid ? 'Playing in ' : 'Relaxing in ') + b.name : b.kind === 'plaza' ? (day % 7 === 5 ? 'Browsing the Saturday market' : 'Sitting by the fountain') : b.kind === 'house' ? 'Visiting friends at ' + b.addr : b.kind === 'church' ? 'At Sunday service' : b.sub === 'tavern' ? 'Having a pint at ' + b.name : b.sub === 'cafe' ? 'Having coffee at ' + b.name : b.kind === 'library' ? 'Reading at the library' : 'Shopping at ' + b.name;
+}
+
+// ---------------------------------------------------------------- growth rules
+const MILE = [{ pop: 16, kind: 'park' }, { pop: 26, kind: 'plaza' }, { pop: 38, kind: 'school' }, { pop: 52, kind: 'church' }, { pop: 70, kind: 'hall' }, { pop: 100, kind: 'clinic' }, { pop: 130, kind: 'library' }, { pop: 165, kind: 'fire' }, { pop: 340, kind: 'clinic' }];
+const POPLOG = [25, 50, 100, 150, 200, 300, 400, 500, 600, 800]; let popLogI = 0;
+const roadQ = []; let roadSeg = null, arrivalsToday = 0;
+function plan() {
+  const pop = citizens.length, R = townR();
+  // 1. streets: when the town is running out of free plots, extend the network
+  if (!roadQ.length) { let free = 0; eachLot(2, 2, (tx, ty) => { if (Math.hypot(tx + 1 - CX, ty + 1 - CY) <= R) free++; }); if (free < 5 + pop / 22) extendRoad(R); }
+  if (sites.length >= Math.min(6, 3 + Math.floor(pop / 30))) return;
+  // 2. civic buildings arrive at population milestones
+  for (const m of MILE) if (!m.done && pop >= m.pop) { if (tryBuild(m.kind)) { m.done = true; return; } }
+  if ((cnt.park || 0) < Math.floor(pop / 45) && tryBuild('park')) return;
+  if (cnt.school && cnt.school < 1 + Math.floor(pop / 120) && tryBuild('school')) return;
+  // 3. workplaces follow the workforce
+  let workers = 0, fams = 0, homes = 0, jobs = 0;
+  for (const c of citizens) if (!c.kid && !c.elder) workers++;
+  for (const b of buildings) { jobs += b.jobs; fams += b.fam.length; homes += b.homes + (b.upg ? b.homes : 0); }
+  if (jobs < workers * 1.08 + 2) {
+    const want = (cnt.shop || 0) < pop / 12 ? 'shop' : (cnt.farm || 0) < 1 + pop / 55 ? 'farm' : pop >= 70 && (cnt.factory || 0) < pop / 85 ? 'factory' : pop >= 110 && (cnt.office || 0) < pop / 45 ? 'office' : 'workshop';
+    if (tryBuild(want) || (want !== 'workshop' && tryBuild('workshop')) || (want !== 'shop' && tryBuild('shop'))) return;
+    // no room left to build: existing businesses take on more staff instead
+    if (jobs < workers) { const b = buildings[ri(buildings.length)]; if (b.done && b.jobs && b.jobs < (K[b.kind].jobs || 2) * 2) b.jobs++; }
+  }
+  // 4. homes follow demand; near the centre, old houses are rebuilt taller
+  if (pop < POPCAP && homes - fams < 1 + Math.floor(pop / 28)) {
+    if (pop > 60 && rng() < 0.3 && tryUpgrade(R)) return;
+    if (tryBuild('house')) return;
+    tryUpgrade(R);
+  }
+}
+function tryUpgrade(R) {
+  const maxL = citizens.length > 170 ? 3 : citizens.length > 55 ? 2 : 1; let best = null, bs = 1e9;
+  for (const b of buildings) { if (b.kind !== 'house' || !b.done || b.upg || b.level >= maxL || day - b.born < 4) continue;
+    const d = Math.hypot(b.tx + 1 - CX, b.ty + 1 - CY); if (d > R * (b.level === 1 ? 0.75 : 0.4)) continue; const s = d + b.level * 2 + rng() * 3; if (s < bs) { bs = s; best = b; } }
+  if (!best) return false;
+  best.upg = { p: 0, bt: 9 }; sites.push(best); return true;
+}
+function blockFree(bi, bj) { if (bi < 0 || bj < 0 || bi >= NXn - 1 || bj >= NYn - 1) return 0; let c = 0; for (let y = 3 + 5 * bj; y < 7 + 5 * bj; y++) for (let x = 3 + 5 * bi; x < 7 + 5 * bi; x++) { const t = x + y * GW; if (buildable[t] && occ[t] < 0) c++; } return c; }
+function extendRoad(R) {
+  let best = null, bs = -1e9;
+  for (const s of segs) {
+    if (s.st !== 0 || !s.ok) continue; const a = road[s.tiles[0]], b = road[s.tiles[5]]; if (!a && !b) continue;
+    const d = Math.hypot(s.mx - CX, s.my - CY); if (d > R + 7) continue;
+    const fl = s.hz ? blockFree(s.i, s.j - 1) + blockFree(s.i, s.j) : blockFree(s.i - 1, s.j) + blockFree(s.i, s.j);
+    if (fl < 4 && !(a && b)) continue;
+    const sc = -d * 1.1 + rng() * 5 + (a && b ? 1.5 : 0) - (s.bridge ? 7 : 0) + fl * 0.16;
+    if (sc > bs) { bs = sc; best = s; }
+  }
+  if (!best) return;
+  best.st = 1; roadSeg = best; const ts = road[best.tiles[0]] ? best.tiles : best.tiles.slice().reverse();
+  for (const t of ts) if (!road[t]) roadQ.push(t);
+  if (best.bridge) log('Carpenters are building a bridge on ' + (best.hz ? HN[best.j] : VN[best.i]));
+}
+function arrivals() {
+  if (hour < 7 || hour > 17 || arrivalsToday > 2 + citizens.length / 25 || citizens.length > POPCAP + 20 || rng() > 0.6) return;
+  let un = 0; for (const c of citizens) if (!c.kid && !c.elder && !c.work) un++;
+  if (un > 3 + citizens.length * 0.05) return;
+  for (const b of buildings) if (b.kind === 'house' && b.done && b.fam.length < b.homes) { newFamily(b, false); arrivalsToday++; return; }
+}
+
+// ---------------------------------------------------------------- one tick = one sim hour
+const hist = [];
+function tick() {
+  T++; hour = T % 24; day = (T / 24) | 0; const wd = day % 7;
+  if (hour === 0) {
+    arrivalsToday = 0; hist.push(citizens.length); if (hist.length > 80) hist.shift(); dirty = true;
+    rainDay = rng() < 0.2; rainS = 5 + ri(12); rainE = rainS + 3 + ri(6);
+  }
+  if (hour === 8 && wd === 5 && plazaB) log('It’s Saturday — market day on the square');
+  const wasRain = raining; raining = rainDay && hour >= rainS && hour < rainE;
+  if (raining && !wasRain) log('A soft rain begins to fall'); if (!raining && wasRain) log('The rain clears');
+  // road crews pave two tiles an hour
+  for (let k = 0; k < 2 && roadQ.length; k++) { const t = roadQ.shift(); road[t] = tWet[t] ? 2 : 1; killTrees(t); dirty = true; if (!roadQ.length && roadSeg) { roadSeg.st = 2; roadSeg = null; } }
+  // builders work from seven to six
+  if (hour >= 7 && hour < 18) for (let i = sites.length - 1; i >= 0; i--) {
+    const b = sites[i];
+    if (b.upg) { b.upg.p += 1 / b.upg.bt; if (b.upg.p >= 1) { b.upg = null; b.level++; b.homes = b.level === 2 ? 2 : 4; b.born = day; sites.splice(i, 1); dirty = true; log(b.addr + ' has been rebuilt as ' + (b.level === 2 ? 'a townhouse' : 'apartments')); } }
+    else { b.p += 1 / b.bt; if (b.p >= 1) { sites.splice(i, 1); finish(b); } }
+  }
+  if (hour >= 6 && hour < 19) plan();
+  arrivals();
+  if (hour % 3 === 0) assignJobs();
+  if (hour === 2) swapJobs();
+  for (let i = 0; i < citizens.length; i++) tickCitizen(citizens[i]);
+  for (const b of buildings) { b.n = 0; b.aw = 0; }
+  for (const c of citizens) if (c.loc) { c.loc.n++; if (c.act !== 'home' || (hour >= c.wake && hour < c.bed)) c.loc.aw++; }
+  if (popLogI < POPLOG.length && citizens.length >= POPLOG[popLogI]) { log(TOWN + ' now has ' + POPLOG[popLogI] + ' residents!'); popLogI++; }
+  lightDirty = true;
+}
+
+// ---------------------------------------------------------------- founding the hamlet
+for (let i = 0; i < 5; i++) { const b = tryBuild('house', true); if (b) newFamily(b, true); }
+tryBuild('shop', true); tryBuild('farm', true);
+assignJobs();
+hist.push(citizens.length);
+log('Hover or click a villager or a building to learn about them');
+log('Welcome to ' + TOWN + ' — a hamlet of ' + citizens.length + ' souls');
+
+// =====================================================================
+//  Rendering
+// =====================================================================
+const cityC = mk(W, H), cg = cityC.getContext('2d');
+const lightC = mk(W, H), lg = lightC.getContext('2d');
+function glowSprite(r, col) { const c = mk(r * 2, r * 2), g = c.getContext('2d'), gr = g.createRadialGradient(r, r, 0, r, r, r); gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(255,180,80,0)'); g.fillStyle = gr; g.fillRect(0, 0, r * 2, r * 2); return c; }
+const glowL = glowSprite(22, 'rgba(255,205,120,.24)'), glowW = glowSprite(9, 'rgba(255,190,90,.42)');
+const cloudC = mk(240, 150);
+(function () { const g = cloudC.getContext('2d'); for (let k = 0; k < 7; k++) { const x = 60 + vrng() * 120, y = 50 + vrng() * 50, r = 30 + vrng() * 28, gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(20,35,60,.10)'); gr.addColorStop(1, 'rgba(20,35,60,0)'); g.fillStyle = gr; g.fillRect(0, 0, 240, 150); } })();
+
+const lamps = [];
+function wins(b) {
+  const x = b.tx * 8, y = b.ty * 8;
+  switch (b.kind) {
+    case 'house': return b.level === 1 ? [x + 4, y + 10, 2, 2, x + 10, y + 10, 2, 2] : b.level === 2 ? [x + 2, y + 10, 2, 2, x + 8, y + 10, 3, 2, x + 4, y + 5, 2, 2, x + 10, y + 5, 2, 2]
+      : [x + 3, y + 7, 2, 2, x + 6, y + 7, 2, 2, x + 9, y + 7, 2, 2, x + 12, y + 7, 2, 2, x + 3, y + 10, 2, 2, x + 12, y + 10, 2, 2, x + 6, y + 3, 1, 1];
+    case 'shop': return b.sub === 'tavern' ? [x + 3, y + 10, 2, 2, x + 10, y + 10, 3, 2] : [x + 3, y + 11, 6, 2];
+    case 'workshop': return [x + 4, y + 10, 2, 2];
+    case 'office': { const o = []; for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) o.push(x + 5 + c * 3, y + 3 + r * 3, 2, 2); return o; }
+    case 'factory': return [x + 4, y + 10, 3, 2, x + 8, y + 10, 3, 2, x + 18, y + 10, 3, 2, x + 22, y + 10, 3, 2];
+    case 'school': return [x + 5, y + 11, 3, 2, x + 10, y + 11, 3, 2, x + 19, y + 11, 3, 2, x + 24, y + 11, 3, 2];
+    case 'hall': return [x + 6, y + 10, 2, 3, x + 10, y + 10, 2, 3, x + 20, y + 10, 2, 3, x + 24, y + 10, 2, 3, x + 15, y + 2, 2, 2];
+    case 'church': return [x + 9, y + 11, 2, 3, x + 12, y + 11, 2, 3];
+    case 'clinic': case 'library': return [x + 3, y + 10, 2, 2, x + 11, y + 10, 2, 2];
+    case 'fire': return [x + 12, y + 3, 2, 2];
+    case 'farm': return [x + 3, y + 6, 2, 2];
+  }
+  return [];
+}
+function drawB(g, b) {
+  const x = b.tx * 8, y = b.ty * 8, w = b.w * 8, h = b.h * 8, SH = 'rgba(35,45,30,.26)', DOOR = '#6e4b30';
+  const P = (c, X, Y, Wd, Ht) => { g.fillStyle = c; g.fillRect(x + X, y + Y, Wd, Ht); };
+  const tri = (c, x1, y1, x2, y2, x3, y3) => { g.fillStyle = c; g.beginPath(); g.moveTo(x + x1, y + y1); g.lineTo(x + x2, y + y2); g.lineTo(x + x3, y + y3); g.fill(); };
+  const hsh = k => hash2(b.id, k, 99);
+  if (b.kind !== 'farm' && b.kind !== 'plaza') { g.strokeStyle = '#dccda6'; g.lineWidth = 2; g.beginPath(); g.moveTo(b.ax, b.ay); g.lineTo(b.dp[0], b.dp[1]); g.stroke(); }
+  switch (b.kind) {
+    case 'house':
+      P('rgba(198,224,150,.42)', 1, 1, 14, 14);
+      for (let k = 0; k < 3; k++) P(['#f4f0e0', '#f2a6b8', '#f5d76a'][k], 1 + ((hsh(k) * 13) | 0), 1 + ((hsh(k + 9) * 3) | 0) + (k === 1 ? 11 : 0), 1, 1);
+      if (b.level === 1) {
+        P(SH, 4, 14, 11, 1); P(SH, 13, 8, 2, 6);
+        if (b.v & 2) { P(b.c1, 3, 8, 10, 6); P('#8b6b5c', 11, 3, 2, 4); tri(b.c2, 1.5, 9, 8, 2, 8, 9); tri(b.c3, 8, 2, 14.5, 9, 8, 9); }
+        else { P('#8b6b5c', b.v & 1 ? 4 : 10, 1, 2, 3); P(b.c3, 2, 3, 12, 7); P(b.c2, 2, 3, 12, 3); P(b.c1, 3, 9, 10, 5); P('rgba(0,0,0,.13)', 3, 9, 10, 1); }
+        P(DOOR, 7, 11, 2, 3);
+      } else if (b.level === 2) {
+        P(SH, 2, 14, 14, 1); P(SH, 15, 7, 1, 7); P('#8b6b5c', 2, 0, 2, 3); P('#8b6b5c', 12, 0, 2, 3);
+        P(b.c3, 1, 2, 14, 7); P(b.c2, 1, 2, 14, 3); P(b.c1, 3, 4, 4, 4); P(b.c1, 9, 4, 4, 4); P(b.c1, 1, 8, 14, 6); P('rgba(0,0,0,.13)', 1, 8, 14, 1);
+        P(DOOR, 5, 11, 2, 3); P(DOOR, 12, 11, 2, 3);
+      } else {
+        P(SH, 3, 15, 13, 1); P(SH, 14, 5, 2, 10); P('#c2bbae', 2, 0, 12, 5); P(b.c2, 2, 0, 12, 1); P(b.c2, 2, 0, 1, 5); P(b.c2, 13, 0, 1, 5); P('#9a948a', 5, 2, 4, 2);
+        P(b.c1, 2, 5, 12, 10); P('rgba(0,0,0,.13)', 2, 5, 12, 1); P(DOOR, 7, 12, 2, 3);
+      }
+      break;
+    case 'shop':
+      if (b.sub === 'tavern') {
+        P(SH, 3, 14, 12, 1); P(SH, 14, 7, 1, 7); P('#6d6058', 10, 0, 2, 3); P('#6f4c3a', 2, 2, 12, 7); P('#8a6350', 2, 2, 12, 3); P('#ead9b4', 2, 9, 12, 5);
+        P('#6b4a35', 2, 9, 1, 5); P('#6b4a35', 13, 9, 1, 5); P('#6b4a35', 8, 9, 1, 5); P('#6b4a35', 2, 9, 12, 1); P('#4f3626', 6, 11, 2, 3); P('#d9a441', 14, 9, 2, 2);
+      } else {
+        P(SH, 3, 14, 12, 1); P(SH, 14, 6, 1, 8); P('#d3cab9', 2, 3, 12, 6); P('#b9af9d', 2, 3, 12, 1); P('#b9af9d', 2, 3, 1, 6); P('#b9af9d', 13, 3, 1, 6);
+        P(b.c1, 2, 9, 12, 5); for (let k = 0; k < 6; k++) P(k & 1 ? '#f8f1e3' : b.c2, 2 + k * 2, 8, 2, 2); P('#5d4630', 10, 11, 2, 3);
+        if (b.sub === 'cafe') { P('#fbf6ea', 2, 15, 2, 1); P('#fbf6ea', 6, 15, 2, 1); P(b.c2, 3, 14, 1, 1); }
+        if (b.sub === 'florist') { P('#f2a6b8', 3, 14, 1, 1); P('#f5d76a', 5, 14, 1, 1); P('#c78be0', 7, 14, 1, 1); }
+        if (b.sub === 'grocer') { P('#d9534f', 3, 14, 2, 1); P('#e8a33d', 6, 14, 2, 1); }
+      }
+      break;
+    case 'workshop':
+      P(SH, 3, 14, 12, 1); P(SH, 14, 7, 1, 7); P('#6d6058', 4, 0, 2, 4); P('#7d8791', 2, 3, 12, 6); P('#98a2ac', 2, 3, 12, 3); P('#cbbba2', 2, 9, 12, 5); P('rgba(0,0,0,.13)', 2, 9, 12, 1);
+      P('#6b5a48', 8, 10, 4, 4); P('#a8834f', 13, 13, 2, 2); P('#8f6c3e', 0, 12, 2, 2);
+      break;
+    case 'office':
+      P(SH, 4, 15, 12, 1); P(SH, 13, 3, 3, 12); P('#a9bfcf', 3, 2, 10, 13); P('#8fa7b8', 3, 2, 1, 13); P('#e2e8ec', 3, 0, 10, 2); P('#c9d2d8', 3, 0, 10, 1); P('#3f5262', 7, 13, 3, 2);
+      break;
+    case 'factory':
+      P(SH, 3, 15, 27, 1); P(SH, 26, 8, 1, 7); P(SH, 30, 6, 1, 9); P('#b5705a', 2, 8, 24, 7); P('#9f5f4b', 2, 8, 24, 1);
+      for (let k = 0; k < 4; k++) { P('#8c9299', 2 + k * 6, 3, 6, 5); P('#cfd6da', 2 + k * 6, 3, 2, 5); P('#6f757c', 7 + k * 6, 3, 1, 5); }
+      P('#5a4a40', 12, 11, 4, 4); P('#9a5f4c', 27, 0, 3, 15); P('#7d4b3c', 27, 0, 3, 2); P('#e8e0d0', 27, 4, 3, 1);
+      break;
+    case 'farm': {
+      const s = (day + b.id * 5) % 18, A = s < 3 ? '#b99b6b' : s < 6 ? '#a9c26a' : s < 10 ? '#8fbf5c' : s < 15 ? '#e3c55c' : '#d2be82', B = s < 3 ? '#a98b5c' : s < 6 ? '#b39a66' : s < 10 ? '#7fae52' : s < 15 ? '#d0b04a' : '#c4ae72';
+      for (let r = 0; r < 10; r++) P(r & 1 ? A : B, 1, 12 + r * 2, 30, 2);
+      P(s < 3 ? '#a98b5c' : B, 18, 1, 13, 10); for (let r = 0; r < 5; r++) P(A, 18, 1 + r * 2, 13, 1);
+      if (s >= 15) for (let k = 0; k < 5; k++) P('#e9d27a', 3 + ((hsh(k) * 26) | 0), 14 + ((hsh(k + 5) * 16) | 0), 2, 2);
+      g.strokeStyle = '#a58a5c'; g.lineWidth = 1; g.strokeRect(x + 0.5, y + 11.5, 31, 20);
+      P(SH, 3, 11, 10, 1); P(SH, 12, 5, 1, 6); P('#b5483c', 2, 5, 10, 6); P('#8e372e', 1, 2, 12, 4); P('#a6423a', 1, 2, 12, 2); P('#f1e9d8', 6, 7, 3, 4); P('#c9ccd0', 14, 3, 3, 8); P('#9aa0a8', 14, 2, 3, 2);
+      if (b.id % 2 === 0) { P(SH, 23, 10, 5, 1); P('#e9dfc8', 23, 3, 3, 8); P('#8a6a4a', 23, 2, 3, 2); }
+      break; }
+    case 'park': {
+      g.fillStyle = '#a3d483'; g.beginPath(); if (g.roundRect) g.roundRect(x + 0.5, y + 0.5, w - 1, h - 1, 4); else g.rect(x + 0.5, y + 0.5, w - 1, h - 1); g.fill(); g.strokeStyle = '#74a860'; g.lineWidth = 1; g.stroke();
+      P('#e2d5ad', w / 2 - 1, 1, 2, h - 2); P('#e2d5ad', 1, h / 2 - 1, w - 2, 2);
+      if (w > 16) { g.fillStyle = '#d7efe9'; g.beginPath(); g.ellipse(x + w * 0.74, y + h * 0.27 + (h > 16 ? 4 : 0), 5.5, 3.2, 0, 0, 7); g.fill(); g.fillStyle = '#7fc1d6'; g.beginPath(); g.ellipse(x + w * 0.74, y + h * 0.27 + (h > 16 ? 4 : 0), 4.6, 2.5, 0, 0, 7); g.fill(); }
+      const nt = (w * h / 64 * 1.6) | 0;
+      for (let k = 0; k < nt + 1; k++) { const qx = hsh(k) < 0.5 ? 0 : 1, qy = hsh(k + 20) < 0.5 ? 0 : 1; if (w > 16 && qx === 1 && qy === 0) continue;
+        g.drawImage(treeSprites[(hsh(k + 40) * 8) | 0], x + 3 + qx * (w / 2) + hsh(k + 60) * (w / 2 - 7) - 7, y + 4 + qy * (h / 2) + hsh(k + 80) * (h / 2 - 8) - 9); }
+      for (let k = 0; k < nt * 2 + 3; k++) P(['#f4f0e0', '#f2a6b8', '#f5d76a', '#c78be0'][k % 4], 2 + ((hsh(k + 100) * (w - 4)) | 0), 2 + ((hsh(k + 130) * (h - 4)) | 0), 1, 1);
+      P('#8a6a4a', w / 2 + 2, h / 2 - 3, 3, 1); P('#8a6a4a', w / 2 - 5, h / 2 + 2, 3, 1);
+      break; }
+    case 'plaza':
+      P('#e6dcc4', 0, 0, w, h); for (let k = 0; k < w; k += 4) P('rgba(170,150,110,.25)', k, 0, 1, h); for (let k = 0; k < h; k += 4) P('rgba(170,150,110,.25)', 0, k, w, 1);
+      g.fillStyle = '#b9b2a2'; g.beginPath(); g.arc(x + w / 2, y + h / 2, 4.5, 0, 7); g.fill(); g.fillStyle = '#7fc1d6'; g.beginPath(); g.arc(x + w / 2, y + h / 2, 3.3, 0, 7); g.fill(); P('#eafaff', w / 2 - 1, h / 2 - 1, 2, 2);
+      g.drawImage(treeSprites[1], x - 4, y - 6); g.drawImage(treeSprites[0], x + w - 11, y + h - 13);
+      P('#8a6a4a', 2, h - 3, 3, 1); P('#8a6a4a', w - 5, 2, 3, 1);
+      break;
+    case 'school':
+      P('rgba(218,202,164,.75)', 1, 1, 30, 14); P(SH, 4, 15, 26, 1); P(SH, 29, 9, 1, 6);
+      P('#b85c48', 3, 3, 26, 7); P('#cf705a', 3, 3, 26, 3); P('#f1e3c4', 3, 9, 26, 6); P('rgba(0,0,0,.13)', 3, 9, 26, 1);
+      P('#f1e3c4', 14, 1, 4, 9); P('#b85c48', 13, 0, 6, 2); P('#d9a441', 15, 3, 2, 2); P(DOOR, 15, 11, 2, 4); P('#666', 30, 0, 1, 8); P('#e05a4f', 27, 0, 3, 2);
+      break;
+    case 'hall':
+      P(SH, 4, 15, 27, 1); P(SH, 29, 8, 2, 7); P('#d9d2c0', 11, 14, 10, 2); P('#5f7a8c', 2, 3, 28, 6); P('#7592a6', 2, 3, 28, 3); P('#ece5d2', 3, 8, 26, 7); P('rgba(0,0,0,.12)', 3, 8, 26, 1);
+      for (let k = 0; k < 6; k++) P('#fffaf0', 4 + k * 5 - (k > 2 ? 1 : 0), 9, 1, 6);
+      P('#ece5d2', 13, -1, 6, 10); P('#5f7a8c', 12, -3, 8, 2); P('#7592a6', 14, -5, 4, 2); P('#fffaf0', 15, 2, 2, 2); P(DOOR, 15, 11, 2, 4);
+      break;
+    case 'church':
+      P('rgba(198,224,150,.42)', 1, 1, 14, 14); P(SH, 6, 15, 10, 1); P(SH, 15, 10, 1, 5); P('#6b7480', 5, 4, 10, 7); P('#838d99', 5, 4, 10, 3); P('#ddd6c6', 5, 10, 10, 5); P('rgba(0,0,0,.12)', 5, 10, 10, 1);
+      P('#ddd6c6', 1, 2, 5, 13); P('#cfc7b5', 5, 2, 1, 13); tri('#6b7480', 0.5, 2.5, 3.5, -5, 6.5, 2.5); P('#d9a441', 3, -7, 1, 3); P('#d9a441', 2, -6, 3, 1); P(DOOR, 2, 12, 2, 3); P('#7b8794', 2, 5, 2, 3);
+      break;
+    case 'clinic':
+      P(SH, 3, 14, 12, 1); P(SH, 14, 6, 1, 8); P('#e4eaec', 2, 3, 12, 6); P('#cfd8dc', 2, 3, 12, 1); P('#d9534f', 7, 4, 2, 4); P('#d9534f', 6, 5, 4, 2); P('#f8f8f3', 2, 9, 12, 5); P('#7aa0b8', 7, 11, 2, 3);
+      break;
+    case 'library':
+      P(SH, 3, 14, 12, 1); P(SH, 14, 6, 1, 8); P('#5d8a6a', 2, 3, 12, 7); P('#74a482', 2, 3, 12, 3); P('#c98f6b', 2, 9, 12, 5); P('#f1e9d8', 5, 9, 1, 5); P('#f1e9d8', 10, 9, 1, 5); P('#f1e9d8', 2, 9, 12, 1); P(DOOR, 7, 11, 2, 3);
+      break;
+    case 'fire':
+      P(SH, 3, 14, 12, 1); P(SH, 15, 5, 1, 9); P('#a83f38', 2, 4, 10, 6); P('#c2504a', 2, 4, 10, 2); P('#d96a5c', 2, 9, 10, 5); P('#f1e9d8', 3, 10, 3, 4); P('#f1e9d8', 7, 10, 3, 4); P('#d96a5c', 11, 1, 4, 13); P('#a83f38', 11, 0, 4, 2); P('#f5d76a', 12, 7, 2, 1);
+      break;
+  }
+  const wv = b.wv = wins(b); g.fillStyle = b.kind === 'church' ? '#7aa0c8' : '#4b5b70';
+  for (let i = 0; i < wv.length; i += 4) g.fillRect(wv[i], wv[i + 1], wv[i + 2], wv[i + 3]);
+}
+function drawSite(g, b) {
+  const x = b.tx * 8, y = b.ty * 8, w = b.w * 8, h = b.h * 8;
+  if (b.upg) { g.strokeStyle = 'rgba(150,110,60,.9)'; g.lineWidth = 1; g.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3); for (let k = 5; k < w - 2; k += 4) { g.beginPath(); g.moveTo(x + k + 0.5, y + 2); g.lineTo(x + k + 0.5, y + h - 2); g.stroke(); }
+    g.beginPath(); g.moveTo(x + 2, y + h - 2 - (h - 4) * b.upg.p + 0.5); g.lineTo(x + w - 2, y + h - 2 - (h - 4) * b.upg.p + 0.5); g.stroke(); return; }
+  g.fillStyle = '#cfbb90'; g.fillRect(x + 1, y + 1, w - 2, h - 2);
+  g.fillStyle = '#bfa97c'; g.fillRect(x + 2, y + h - 4, 3, 2); g.fillStyle = '#b5705a'; g.fillRect(x + w - 5, y + h - 4, 3, 2);
+  if (b.kind === 'park' || b.kind === 'plaza' || b.kind === 'farm') { g.fillStyle = b.kind === 'plaza' ? '#e6dcc4' : '#a3d483'; g.globalAlpha = b.p; g.fillRect(x + 1, y + 1, w - 2, h - 2); g.globalAlpha = 1; return; }
+  const ph = Math.round((h - 7) * b.p);
+  g.fillStyle = '#eadfc6'; g.fillRect(x + 4, y + h - 3 - ph, w - 8, ph); g.fillStyle = '#d8ccb0'; g.fillRect(x + 4, y + h - 3 - ph, w - 8, 1);
+  g.strokeStyle = '#9a7448'; g.lineWidth = 1; g.strokeRect(x + 2.5, y + 3.5, w - 5, h - 6);
+  for (let k = 6; k < w - 3; k += 4) { g.beginPath(); g.moveTo(x + k + 0.5, y + 4); g.lineTo(x + k + 0.5, y + h - 3); g.stroke(); }
+}
+function renderCity() {
+  const g = cg; g.globalAlpha = 1; g.drawImage(terrainC, 0, 0);
+  lamps.length = 0;
+  // roads: borders first, then surfaces
+  for (let t = 0; t < N; t++) if (road[t] === 1) { const x = (t % GW) * 8, y = ((t / GW) | 0) * 8; g.fillStyle = paved[t] ? '#a39478' : 'rgba(150,128,88,.55)'; if (paved[t]) g.fillRect(x - 1, y - 1, 10, 10); else g.fillRect(x, y, 8, 8); }
+  for (let t = 0; t < N; t++) if (road[t]) {
+    const tx = t % GW, ty = (t / GW) | 0, x = tx * 8, y = ty * 8, hz = ty % 5 === 2, vt = tx % 5 === 2;
+    if (road[t] === 2) { // bridge
+      g.fillStyle = 'rgba(30,50,70,.25)'; g.fillRect(x + 1, y + 2, 8, 8); g.fillStyle = '#b08d62'; g.fillRect(x, y, 8, 8); g.fillStyle = '#9a7850';
+      if (hz) { for (let k = 0; k < 8; k += 2) g.fillRect(x + k, y, 1, 8); g.fillStyle = '#7a5c3a'; g.fillRect(x, y, 8, 1); g.fillRect(x, y + 7, 8, 1); }
+      else { for (let k = 0; k < 8; k += 2) g.fillRect(x, y + k, 8, 1); g.fillStyle = '#7a5c3a'; g.fillRect(x, y, 1, 8); g.fillRect(x + 7, y, 1, 8); }
+    } else if (paved[t]) {
+      g.fillStyle = '#d3c7ad'; g.fillRect(x, y, 8, 8);
+      for (let k = 0; k < 3; k++) { g.fillStyle = k ? 'rgba(120,105,80,.28)' : 'rgba(255,250,235,.4)'; g.fillRect(x + ((hash2(t, k, 5) * 7) | 0), y + ((hash2(t, k, 6) * 7) | 0), 2, 1); }
+      if (hz && vt) lamps.push(x + 8, y); else if (hz && tx % 5 === 0) lamps.push(x + 4, y - 1); else if (vt && ty % 5 === 0) lamps.push(x - 1, y + 4);
+    } else {
+      g.fillStyle = '#ccb487'; if (hz && vt) g.fillRect(x, y, 8, 8); else if (hz) g.fillRect(x, y + 1, 8, 6); else g.fillRect(x + 1, y, 6, 8);
+      g.fillStyle = 'rgba(140,115,75,.3)'; g.fillRect(x + ((hash2(t, 1, 5) * 6) | 0), y + 2 + ((hash2(t, 2, 6) * 4) | 0), 2, 1);
+    }
+  }
+  if (roadQ.length) { const t = roadQ[0], x = (t % GW) * 8, y = ((t / GW) | 0) * 8; g.fillStyle = '#b89f72'; g.fillRect(x + 1, y + 1, 6, 6); g.fillStyle = '#e8a33d'; g.fillRect(x + 3, y + 2, 2, 3); }
+  for (const tr of trees) if (tr.alive) g.drawImage(treeSprites[tr.sp], tr.x - 7, tr.y - 9);
+  if (LIGHT) { const x = LIGHT.x, y = LIGHT.y; g.fillStyle = 'rgba(35,45,30,.28)'; g.fillRect(x - 1, y + 2, 6, 2); g.fillStyle = '#8f8a80'; g.fillRect(x - 3, y, 6, 3); g.fillStyle = '#f6f2e8'; g.fillRect(x - 2, y - 9, 4, 10); g.fillStyle = '#d9534f'; g.fillRect(x - 2, y - 6, 4, 2); g.fillRect(x - 2, y - 2, 4, 2); g.fillStyle = '#3c4654'; g.fillRect(x - 2, y - 12, 4, 3); g.fillStyle = '#ffe9a6'; g.fillRect(x - 1, y - 11, 2, 2); }
+  for (const b of buildings) if (b.done) drawB(g, b);
+  for (let i = 0; i < lamps.length; i += 2) { g.fillStyle = '#4a4a4a'; g.fillRect(lamps[i], lamps[i + 1] - 3, 1, 4); g.fillStyle = '#ffe9a6'; g.fillRect(lamps[i] - 0.5, lamps[i + 1] - 4, 2, 1.5); }
+}
+function renderLights() {
+  lg.clearRect(0, 0, W, H);
+  for (let i = 0; i < lamps.length; i += 2) lg.drawImage(glowL, lamps[i] - 21.5, lamps[i + 1] - 25);
+  for (const b of buildings) {
+    if (!b.done || !b.wv || b.aw <= 0) continue; const wv = b.wv;
+    const n = b.kind === 'house' ? Math.min(wv.length, Math.max(4, ((b.aw / (b.level * 1.3)) | 0) * 4 + 4)) : wv.length;
+    lg.fillStyle = b.kind === 'church' ? '#bcdcff' : b.sub === 'tavern' ? '#ffbf66' : '#ffdc8c';
+    for (let i = 0; i < n; i += 4) { lg.fillRect(wv[i], wv[i + 1], wv[i + 2], wv[i + 3]); lg.drawImage(glowW, wv[i] + wv[i + 2] / 2 - 9, wv[i + 1] + wv[i + 3] / 2 - 8); }
+  }
+  if (LIGHT) lg.drawImage(glowL, LIGHT.x - 22, LIGHT.y - 32);
+}
+
+// ambient light through the day
+const AMB = [[0, .30, .36, .62], [4.6, .30, .36, .62], [6, .86, .66, .66], [7.5, 1, .95, .88], [9, 1, 1, 1], [16.5, 1, 1, 1], [18.4, 1, .80, .60], [19.8, .56, .48, .70], [21.3, .30, .36, .62], [24, .30, .36, .62]];
+function ambient(hr, o) { let k = 1; while (AMB[k][0] < hr) k++; const a = AMB[k - 1], b = AMB[k], t = (hr - a[0]) / (b[0] - a[0]); o[0] = a[1] + (b[1] - a[1]) * t; o[1] = a[2] + (b[2] - a[2]) * t; o[2] = a[3] + (b[3] - a[3]) * t; }
+
+// cosmetic state
+const sparkles = [], boats = [], smoke = [], birds = { on: false, x: 0, y: 0, t: 6 };
+(function () {
+  for (let k = 0; k < 3000 && sparkles.length < 170; k++) { const x = (vrng() * W) | 0, y = (vrng() * H) | 0; if (waterPx[x + y * W]) sparkles.push(x, y, vrng() * 6.28); }
+  for (let k = 0; k < 4000 && boats.length < 3; k++) { const x = 50 + vrng() * (W - 100), y = 50 + vrng() * (H - 100); let ok = true;
+    for (let a = 0; a < 8 && ok; a++) if (elevAt(x + Math.cos(a * 0.785) * 34, y + Math.sin(a * 0.785) * 22) > SEA - 0.07) ok = false;
+    for (const b of boats) if (Math.hypot(b.x - x, b.y - y) < 110) ok = false;
+    if (ok) boats.push({ x, y, ph: vrng() * 6.28, sp: 0.02 + vrng() * 0.02, col: ['#d9534f', '#4f8fc0', '#e8a33d'][boats.length] }); }
+})();
+let vt = 0, alpha = 0, speed = 1, paused = false, rainAmt = 0, mx = -1, my = -1, hover = null, sel = null;
+const amb = [1, 1, 1];
+const BTN = [{ l: 'II', v: 0 }, { l: '1×', v: 1 }, { l: '2×', v: 2 }, { l: '4×', v: 4 }, { l: '8×', v: 8 }, { l: '16×', v: 16 }];
+BTN.forEach((b, i) => { b.w = 30; b.h = 20; b.x = W - 8 - (BTN.length - i) * 32; b.y = H - 28; });
+const WD = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+function rr(x, y, w, h, r) { ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h); }
+function panel(x, y, w, h) { rr(x + 0.5, y + 0.5, w, h, 6); ctx.fillStyle = 'rgba(252,246,230,.9)'; ctx.fill(); ctx.strokeStyle = 'rgba(120,95,60,.75)'; ctx.lineWidth = 1; ctx.stroke(); }
+
+function render(dt) {
+  if (dirty) { renderCity(); dirty = false; lightDirty = true; }
+  const tt = T - 1 + alpha, hr = ((tt % 24) + 24) % 24, wd = day % 7;
+  ambient(hr, amb);
+  rainAmt += ((raining ? 1 : 0) - rainAmt) * Math.min(1, dt * 1.5);
+  amb[0] *= 1 - 0.2 * rainAmt; amb[1] *= 1 - 0.15 * rainAmt; amb[2] *= 1 - 0.08 * rainAmt;
+  const night = clamp((1 - (amb[0] + amb[1] + amb[2]) / 3) / 0.5, 0, 1);
+  if (lightDirty && night > 0.01) { renderLights(); lightDirty = false; }
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  ctx.drawImage(cityC, 0, 0);
+
+  // water glints and little boats
+  ctx.fillStyle = '#fff';
+  for (let i = 0; i < sparkles.length; i += 3) { const s = Math.sin(vt * 1.6 + sparkles[i + 2]); if (s > 0.55) { ctx.globalAlpha = (s - 0.55) * 1.3; ctx.fillRect(sparkles[i], sparkles[i + 1], 3, 1); } }
+  ctx.globalAlpha = 1;
+  for (const b of boats) { const a = b.ph + tt * b.sp * 6, x = Math.round(b.x + Math.cos(a) * 30), y = Math.round(b.y + Math.sin(a) * 18), dir = Math.sin(a) > 0 ? -1 : 1;
+    ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(x - dir * 7, y + 1, 4, 1); ctx.fillStyle = '#6e4b30'; ctx.fillRect(x - 3, y, 7, 2); ctx.fillStyle = b.col; ctx.fillRect(x - 3, y, 7, 1);
+    ctx.fillStyle = '#fbf6ea'; ctx.beginPath(); ctx.moveTo(x, y - 7); ctx.lineTo(x + dir * 4, y - 1); ctx.lineTo(x, y - 1); ctx.fill(); ctx.fillStyle = '#4a3a2a'; ctx.fillRect(x, y - 7, 1, 7); }
+
+  for (const b of sites) drawSite(ctx, b);
+  // Saturday market stalls
+  if (plazaB && wd === 5 && hr >= 8 && hr < 16) { const x = plazaB.tx * 8, y = plazaB.ty * 8; for (let k = 0; k < plazaB.w / 2 + 1; k++) { const sx = x + 2 + k * 8 + (k >= plazaB.w / 4 + 0.5 ? plazaB.w * 8 - (plazaB.w / 2 + 1) * 8 - 2 : 0), sy = y + (k & 1 ? plazaB.h * 8 - 6 : 1);
+      if (Math.abs(sx + 3 - x - plazaB.w * 4) < 6 && plazaB.h < 3) continue; ctx.fillStyle = '#8a6a4a'; ctx.fillRect(sx, sy + 3, 6, 2); for (let q = 0; q < 3; q++) { ctx.fillStyle = q & 1 ? '#fbf6ea' : SHIRTS[(k * 3) % SHIRTS.length]; ctx.fillRect(sx + q * 2, sy, 2, 3); } } }
+  // windmills
+  ctx.strokeStyle = '#fffaf0'; ctx.lineWidth = 1.4;
+  for (const b of buildings) if (b.kind === 'farm' && b.done && b.id % 2 === 0) { const x = b.tx * 8 + 24.5, y = b.ty * 8 + 4, a = vt * 1.1 + b.id; ctx.beginPath(); for (let k = 0; k < 4; k++) { ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a + k * 1.5708) * 6.5, y + Math.sin(a + k * 1.5708) * 6.5); } ctx.stroke(); }
+
+  // citizens
+  for (let i = 0; i < citizens.length; i++) {
+    const c = citizens[i]; let x, y, vis = true;
+    if (c.path) {
+      let d = c.ppd + (c.pd - c.ppd) * alpha; if (d < 0) d = 0; const p = c.path, n = p.length / 2 - 1; let k = d | 0; if (k >= n) k = n; const f = d - k, j = k < n ? k + 1 : n;
+      const e = Math.min(1, d, n - d);
+      x = p[k * 2] + (p[j * 2] - p[k * 2]) * f + c.ox * 0.55 * e; y = p[k * 2 + 1] + (p[j * 2 + 1] - p[k * 2 + 1]) * f + c.oy * 0.55 * e;
+    } else if (c.loc && c.loc.kind === 'farm' && c.act === 'work') {
+      const b = c.loc; x = b.tx * 8 + 3 + c.r1 * 26 + Math.sin(tt * 0.4 + c.id) * 2; y = b.ty * 8 + 15 + c.r2 * 15;
+    } else if (c.loc && (c.loc.kind === 'park' || c.loc.kind === 'plaza')) {
+      const b = c.loc, sp = c.kid ? 2.2 : 0.5; x = b.tx * 8 + 3 + c.r1 * (b.w * 8 - 6) + Math.sin(tt * sp + c.id) * (c.kid ? 3 : 1.2); y = b.ty * 8 + 5 + c.r2 * (b.h * 8 - 7) + Math.cos(tt * sp * 0.8 + c.id * 2) * (c.kid ? 2 : 0.8);
+    } else vis = false;
+    c.vis = vis; if (!vis) continue;
+    x = Math.round(x); y = Math.round(y); c.sx = x; c.sy = y - 2;
+    ctx.fillStyle = 'rgba(20,30,20,.3)'; ctx.fillRect(x - 1, y, 3, 1);
+    if (c.kid) { ctx.fillStyle = c.col; ctx.fillRect(x - 1, y - 2, 2, 2); ctx.fillStyle = c.skin; ctx.fillRect(x - 1, y - 4, 2, 2); ctx.fillStyle = c.hair; ctx.fillRect(x - 1, y - 4, 2, 1); }
+    else { ctx.fillStyle = c.col; ctx.fillRect(x - 1, y - 3, 2, 3); ctx.fillStyle = c.skin; ctx.fillRect(x - 1, y - 5, 2, 2); ctx.fillStyle = c.hair; ctx.fillRect(x - 1, y - 6, 2, 1); if (c.isNew) { ctx.fillStyle = '#8a5a34'; ctx.fillRect(x + 1, y - 2, 2, 2); } }
+  }
+
+  // chimney smoke
+  if (!paused) {
+    for (const b of buildings) { if (!b.done || b.aw <= 0) continue; let ex, ey, rate;
+      if (b.kind === 'house' && b.level < 3 && (hr < 9 || hr > 16.5)) { ex = b.tx * 8 + (b.level === 2 ? 3 : (b.v & 2) ? 12 : (b.v & 1 ? 5 : 11)); ey = b.ty * 8 + 1; rate = 1.2; }
+      else if (b.kind === 'workshop') { ex = b.tx * 8 + 5; ey = b.ty * 8; rate = 2.2; } else if (b.kind === 'factory') { ex = b.tx * 8 + 28.5; ey = b.ty * 8; rate = 5; } else if (b.sub === 'tavern' || b.sub === 'bakery') { ex = b.tx * 8 + 11; ey = b.ty * 8 + 1; rate = 1.6; } else continue;
+      if (vrng() < rate * dt && smoke.length < 400) smoke.push({ x: ex, y: ey, vx: 3 + vrng() * 3, vy: -7 - vrng() * 4, a: 0, m: 2.2 + vrng() * 1.6, s: 1.2 + vrng() }); }
+  }
+  for (let i = smoke.length - 1; i >= 0; i--) { const s = smoke[i]; if (!paused) { s.a += dt; s.x += s.vx * dt; s.y += s.vy * dt; } if (s.a > s.m) { smoke[i] = smoke[smoke.length - 1]; smoke.pop(); continue; }
+    const f = s.a / s.m; ctx.globalAlpha = 0.5 * (1 - f); ctx.fillStyle = '#f4f1ea'; ctx.beginPath(); ctx.arc(s.x, s.y, s.s + f * 2.6, 0, 7); ctx.fill(); }
+  ctx.globalAlpha = 1;
+
+  // birds
+  if (!paused) { birds.t -= dt; if (!birds.on && birds.t < 0 && hr > 6 && hr < 19 && !raining) { birds.on = true; birds.x = -20; birds.y = 60 + vrng() * 420; birds.vy = (vrng() - 0.5) * 14; } if (birds.on) { birds.x += 46 * dt; birds.y += birds.vy * dt; if (birds.x > W + 40) { birds.on = false; birds.t = 14 + vrng() * 22; } } }
+  if (birds.on) { ctx.strokeStyle = 'rgba(50,50,60,.8)'; ctx.lineWidth = 1; ctx.beginPath(); for (let k = 0; k < 5; k++) { const bx = birds.x - (k >> 1) * 9 - (k & 1) * 4, by = birds.y + ((k & 1) ? 1 : -1) * ((k + 1) >> 1) * 6, fl = Math.sin(vt * 9 + k) * 1.6; ctx.moveTo(bx - 3, by - fl); ctx.lineTo(bx, by); ctx.lineTo(bx + 3, by - fl); } ctx.stroke(); }
+  // drifting cloud shadows
+  for (let k = 0; k < 4; k++) { const cx = ((k * 310 + vt * (7 + k)) % (W + 480)) - 240, cy = ((k * 173) % 520) - 40 + Math.sin(vt * 0.03 + k) * 20; ctx.globalAlpha = 0.8 + rainAmt * 0.2; ctx.drawImage(cloudC, cx, cy, 300, 190); }
+  ctx.globalAlpha = 1;
+
+  // day → night: multiply by the ambient colour, then add the glowing lights back
+  if (amb[0] < 0.995 || amb[1] < 0.995 || amb[2] < 0.995) {
+    ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = 'rgb(' + (amb[0] * 255 | 0) + ',' + (amb[1] * 255 | 0) + ',' + (amb[2] * 255 | 0) + ')'; ctx.fillRect(0, 0, W, H);
+  }
+  if (night > 0.01) {
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = night; ctx.drawImage(lightC, 0, 0);
+    if (LIGHT) { const a = vt * 0.7, x = LIGHT.x, y = LIGHT.y - 10, gr = ctx.createRadialGradient(x, y, 0, x, y, 130); gr.addColorStop(0, 'rgba(255,240,180,.42)'); gr.addColorStop(1, 'rgba(255,240,180,0)'); ctx.fillStyle = gr;
+      for (let k = 0; k < 2; k++) { const b = a + k * Math.PI; ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, 130, b - 0.13, b + 0.13); ctx.fill(); } }
+    // fireflies in the parks
+    ctx.fillStyle = '#e8ff9a';
+    for (const b of buildings) if (b.kind === 'park' && b.done) for (let k = 0; k < b.w; k++) { const p = vt * 0.5 + k * 2.1 + b.id; ctx.globalAlpha = night * (0.5 + 0.5 * Math.sin(vt * 3 + k * 1.7 + b.id)); ctx.fillRect(b.tx * 8 + b.w * 4 + Math.sin(p) * b.w * 3.2, b.ty * 8 + b.h * 4 + Math.cos(p * 1.3) * b.h * 3, 1.5, 1.5); }
+    // lanterns on the boats
+    ctx.globalAlpha = night; for (const b of boats) { const a = b.ph + tt * b.sp * 6; ctx.drawImage(glowW, b.x + Math.cos(a) * 30 - 9, b.y + Math.sin(a) * 18 - 12); }
+  }
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  if (rainAmt > 0.02) { ctx.strokeStyle = 'rgba(215,230,255,' + (0.38 * rainAmt) + ')'; ctx.lineWidth = 1; ctx.beginPath(); for (let k = 0; k < 150; k++) { const x = (k * 97.3 + vt * 90) % (W + 20), y = (k * 57.7 + vt * (520 + (k % 5) * 40)) % (H + 20) - 10; ctx.moveTo(x, y); ctx.lineTo(x - 2.5, y + 8); } ctx.stroke(); }
+
+  // ---- hover / selection
+  hover = null;
+  if (mx >= 0) {
+    let bd = 64; for (const c of citizens) if (c.vis) { const d = (c.sx - mx) * (c.sx - mx) + (c.sy - my) * (c.sy - my); if (d < bd) { bd = d; hover = { c }; } }
+    if (!hover) { const t = ((mx / 8) | 0) + ((my / 8) | 0) * GW; if (t >= 0 && t < N && occ[t] >= 0) hover = { b: buildings[occ[t]] }; }
+  }
+  const show = hover || sel;
+  if (show) {
+    ctx.strokeStyle = '#fffbe8'; ctx.lineWidth = 1.5;
+    if (show.c) { const c = show.c;
+      if (c.vis) { if (c.path && show === sel || (c.path && hover && hover.c === c)) { ctx.setLineDash([2, 3]); ctx.strokeStyle = 'rgba(255,251,232,.8)'; ctx.beginPath(); const p = c.path; let k = Math.max(0, c.pd | 0); ctx.moveTo(c.sx, c.sy + 2); for (k++; k < p.length / 2; k++) ctx.lineTo(p[k * 2], p[k * 2 + 1]); ctx.stroke(); ctx.setLineDash([]); ctx.strokeStyle = '#fffbe8'; }
+        ctx.beginPath(); ctx.arc(c.sx, c.sy, 6, 0, 7); ctx.stroke(); }
+      else if (c.loc) { const b = c.loc; rr(b.tx * 8 - 0.5, b.ty * 8 - 0.5, b.w * 8 + 1, b.h * 8 + 1, 3); ctx.stroke(); }
+    } else { const b = show.b; rr(b.tx * 8 - 0.5, b.ty * 8 - 0.5, b.w * 8 + 1, b.h * 8 + 1, 3); ctx.stroke(); }
+    const L = [];
+    if (show.c) { const c = show.c; L.push(c.first + ' ' + c.sur, c.role + (c.work ? ' · ' + c.work.name : '') , 'Age ' + c.age + ' · lives at ' + c.home.addr, statusOf(c)); }
+    else { const b = show.b; L.push(b.name);
+      if (!b.done) L.push(K[b.kind].label + ' — under construction (' + Math.round(b.p * 100) + '%)');
+      else if (b.kind === 'house') { L.push((b.level === 1 ? 'Cottage' : b.level === 2 ? 'Townhouse' : 'Apartments') + (b.upg ? ' — being rebuilt' : '')); if (!b.fam.length) L.push('Vacant — waiting for a family'); for (const f of b.fam) L.push('The ' + f.sur + (f.m.length > 1 ? ' family (' + f.m.length + ')' : ' household')); L.push(b.n + ' at home right now'); }
+      else { L.push(b.sub ? SUB[b.sub].label : K[b.kind].label); if (b.jobs) L.push(b.workers.length + ' of ' + b.jobs + ' jobs filled · open ' + b.ws + ':00–' + b.we + ':00'); L.push(b.n + (b.n === 1 ? ' person' : ' people') + ' here right now'); } }
+    ctx.font = 'bold 13px Georgia, serif'; let pw = ctx.measureText(L[0]).width; ctx.font = '11px Georgia, serif'; for (let i = 1; i < L.length; i++) pw = Math.max(pw, ctx.measureText(L[i]).width);
+    pw = Math.min(330, pw + 20); const ph = 14 + L.length * 15, px = W - pw - 8, py = 8; panel(px, py, pw, ph);
+    ctx.textAlign = 'left'; ctx.fillStyle = '#4a3a28'; ctx.font = 'bold 13px Georgia, serif'; ctx.fillText(L[0], px + 10, py + 19, pw - 18); ctx.font = '11px Georgia, serif'; ctx.fillStyle = '#6a5740';
+    for (let i = 1; i < L.length; i++) ctx.fillText(L[i], px + 10, py + 19 + i * 15, pw - 18);
+  }
+
+  // ---- HUD
+  panel(8, 8, 214, 74);
+  ctx.textAlign = 'left'; ctx.fillStyle = '#4a3a28'; ctx.font = 'bold 16px Georgia, serif'; ctx.fillText(TOWN, 18, 29);
+  const hh = Math.floor(hr), mm = Math.floor((hr - hh) * 6) * 10;
+  ctx.font = '11px Georgia, serif'; ctx.fillStyle = '#6a5740';
+  ctx.fillText('Day ' + (day + 1) + ' · ' + WD[wd] + (rainAmt > 0.5 ? ' · rain' : ''), 18, 46);
+  ctx.fillText(citizens.length + ' residents · ' + buildings.length + ' buildings', 18, 61);
+  ctx.textAlign = 'right'; ctx.font = 'bold 14px Georgia, serif'; ctx.fillStyle = '#4a3a28'; ctx.fillText((hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm, 190, 29);
+  const dayT = hr > 6 && hr < 19.5; ctx.fillStyle = dayT ? '#f2b33d' : '#9fb0d8'; ctx.beginPath(); ctx.arc(205, 24, 6, 0, 7); ctx.fill();
+  if (!dayT) { ctx.fillStyle = 'rgba(252,246,230,1)'; ctx.beginPath(); ctx.arc(208, 22, 5, 0, 7); ctx.fill(); }
+  if (hist.length > 1) { let mxv = 1; for (const v of hist) mxv = Math.max(mxv, v); mxv = Math.max(mxv, citizens.length); ctx.strokeStyle = '#c8674b'; ctx.lineWidth = 1.5; ctx.beginPath(); const n = hist.length;
+    for (let i = 0; i <= n; i++) { const v = i < n ? hist[i] : citizens.length, x = 18 + i / n * 194, y = 77 - v / mxv * 9; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); } ctx.stroke(); }
+  // speed buttons
+  ctx.textAlign = 'center'; ctx.font = 'bold 11px Georgia, serif';
+  for (const b of BTN) { const on = b.v === 0 ? paused : (!paused && speed === b.v), hv = mx >= b.x && mx < b.x + b.w && my >= b.y && my < b.y + b.h;
+    rr(b.x + 0.5, b.y + 0.5, b.w, b.h, 5); ctx.fillStyle = on ? 'rgba(200,103,75,.95)' : hv ? 'rgba(255,250,235,.98)' : 'rgba(252,246,230,.85)'; ctx.fill(); ctx.strokeStyle = 'rgba(120,95,60,.75)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = on ? '#fff' : '#5a4630'; if (b.v === 0) { ctx.fillRect(b.x + 11, b.y + 6, 3, 9); ctx.fillRect(b.x + 17, b.y + 6, 3, 9); } else ctx.fillText(b.l, b.x + b.w / 2, b.y + 14); }
+  // town chronicle
+  const now = performance.now(); let ly = H - 14; ctx.textAlign = 'left'; ctx.font = '12px Georgia, serif';
+  for (let i = logs.length - 1, shown = 0; i >= 0 && shown < 4; i--) { const a = clamp(1 - (now - logs[i].t - 9000) / 3000, 0, 1); if (a <= 0) break; const s = logs[i].s, tw = Math.min(520, ctx.measureText(s).width);
+    ctx.globalAlpha = a * 0.62; ctx.fillStyle = '#2a2218'; rr(8, ly - 13, tw + 14, 18, 5); ctx.fill(); ctx.globalAlpha = a; ctx.fillStyle = '#fff7e2'; ctx.fillText(s, 15, ly, 520); ly -= 21; shown++; }
+  ctx.globalAlpha = 1;
+  cv.style.cursor = (hover || BTN.some(b => mx >= b.x && mx < b.x + b.w && my >= b.y && my < b.y + b.h)) ? 'pointer' : 'default';
+}
+
+// ---------------------------------------------------------------- input
+function toCanvas(e) { const r = cv.getBoundingClientRect(); mx = (e.clientX - r.left) * W / r.width; my = (e.clientY - r.top) * H / r.height; }
+cv.addEventListener('mousemove', toCanvas);
+cv.addEventListener('mouseleave', () => { mx = my = -1; });
+cv.addEventListener('click', e => {
+  toCanvas(e);
+  for (const b of BTN) if (mx >= b.x && mx < b.x + b.w && my >= b.y && my < b.y + b.h) { if (b.v === 0) paused = !paused; else { speed = b.v; paused = false; } return; }
+  let bd = 100, hit = null; for (const c of citizens) if (c.vis) { const d = (c.sx - mx) * (c.sx - mx) + (c.sy - my) * (c.sy - my); if (d < bd) { bd = d; hit = { c }; } }
+  if (!hit) { const t = ((mx / 8) | 0) + ((my / 8) | 0) * GW; if (t >= 0 && t < N && occ[t] >= 0) hit = { b: buildings[occ[t]] }; }
+  sel = hit;
+});
+
+// ---------------------------------------------------------------- main loop (fixed-step ticks, interpolated drawing)
+let last = performance.now(), acc = 0, onScreen = true;
+if (typeof IntersectionObserver !== 'undefined') new IntersectionObserver(es => { onScreen = es[0].isIntersecting; }).observe(cv);
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (!onScreen) return;
+  if (!paused) {
+    vt += dt; acc += dt * speed;
+    let n = 0; while (acc >= 1 && n < 4) { tick(); acc -= 1; n++; }
+    if (acc > 1) acc = 1;
+    alpha = acc;
+  }
+  render(dt);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

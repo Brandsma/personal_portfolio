@@ -1,0 +1,1051 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Living City</title>
+<style>
+  html,body{margin:0;padding:0;background:#1b2330}
+  canvas{display:block;margin:0 auto;width:800px;max-width:100%;height:auto;outline:none;cursor:default}
+</style>
+</head>
+<body>
+<canvas id="c" width="800" height="600" tabindex="0" aria-label="Living city simulation"></canvas>
+<script>
+/* ==========================================================================
+   LIVING CITY  -  a tiny cozy city that grows, lives and sleeps.
+   * Everything is generated from seed 42 (separate deterministic streams
+     derived from it: terrain, trees, simulation, visual effects).
+   * The simulation is a fixed-step loop: ONE TICK = ONE SIM HOUR.
+     Rendering interpolates between ticks (walking, daylight) but never
+     feeds anything back into the simulation, so the city is reproducible.
+   * Controls: click a citizen/building to inspect, Space = pause,
+     1-4 = speed, Right arrow = single step while paused.
+   ========================================================================== */
+(() => {
+'use strict';
+
+/* ------------------------------------------------------------------ setup */
+const W = 800, H = 600, TS = 8, GW = 100, GH = 75, N = GW * GH, SEED = 42;
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+function hash2(x, y, s) {                       // stateless hash -> [0,1)
+  let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(s | 0, 2147483647)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/* ------------------------------------------------------------ seeded RNGs */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function strHash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; }
+const stream = name => mulberry32((Math.imul(SEED, 0x9E3779B1) ^ strHash(name)) >>> 0);   // all streams come from seed 42
+const rng = stream('simulation');      // the only RNG that the simulation uses
+const fx = stream('effects');          // purely cosmetic randomness
+
+/* -------------------------------------------------------- gradient noise */
+function makeNoise(r) {
+  const p = new Uint8Array(512), a = [];
+  for (let i = 0; i < 256; i++) a.push(i);
+  for (let i = 255; i > 0; i--) { const j = (r() * (i + 1)) | 0; const t = a[i]; a[i] = a[j]; a[j] = t; }
+  for (let i = 0; i < 512; i++) p[i] = a[i & 255];
+  const fade = t => t * t * t * (t * (t * 6 - 15) + 10);
+  const g = (h, x, y) => { switch (h & 7) { case 0: return x + y; case 1: return x - y; case 2: return -x + y; case 3: return -x - y; case 4: return x; case 5: return -x; case 6: return y; default: return -y; } };
+  return (x, y) => {
+    const xi = Math.floor(x), yi = Math.floor(y), X = xi & 255, Y = yi & 255, xf = x - xi, yf = y - yi;
+    const u = fade(xf), v = fade(yf);
+    const aa = p[p[X] + Y], ab = p[p[X] + Y + 1], ba = p[p[X + 1] + Y], bb = p[p[X + 1] + Y + 1];
+    return lerp(lerp(g(aa, xf, yf), g(ba, xf - 1, yf), u), lerp(g(ab, xf, yf - 1), g(bb, xf - 1, yf - 1), u), v);
+  };
+}
+function fbm(n, x, y, oct) { let s = 0, a = 1, f = 1, t = 0; for (let i = 0; i < oct; i++) { s += a * n(x * f, y * f); t += a; a *= 0.5; f *= 2; } return s / t; }
+
+/* ================================================================ TERRAIN */
+const SEA = 0.40;
+const rT = stream('terrain');
+const nElev = makeNoise(rT), nMoist = makeNoise(rT), nRiver = makeNoise(rT);
+const elev = new Float32Array(W * H), wdepth = new Float32Array(W * H), moist = new Float32Array(W * H), isW = new Uint8Array(W * H);
+for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  const i = y * W + x;
+  let e = 0.6 + fbm(nElev, x / 210 + 3.3, y / 210 + 1.7, 5) * 0.72;
+  const ex = Math.abs(x / W - 0.5) * 2, ey = Math.abs(y / H - 0.5) * 2;
+  e -= smooth(0.72, 1.02, Math.max(ex, ey)) * 0.4;                  // sea around the edges
+  const rv = Math.abs(fbm(nRiver, x / 250 + 11, y / 250 + 5, 2));    // rivers = zero contour of a noise field
+  const RW = 0.017;
+  let water = e < SEA, depth = water ? SEA - e : 0;
+  if (!water && rv < RW && e < 0.76) { water = true; depth = 0.02 + 0.05 * (1 - rv / RW); }
+  elev[i] = e; isW[i] = water ? 1 : 0; wdepth[i] = depth;
+  moist[i] = 0.5 + fbm(nMoist, x / 95 + 40, y / 95 + 40, 3) * 1.6;
+}
+/* per-tile summary */
+const tWater = new Float32Array(N), tElev = new Float32Array(N), tSlope = new Float32Array(N), tForest = new Float32Array(N);
+for (let ty = 0; ty < GH; ty++) for (let tx = 0; tx < GW; tx++) {
+  let w = 0, s = 0, mn = 9, mx = -9, m = 0;
+  for (let py = 0; py < TS; py++) for (let px = 0; px < TS; px++) {
+    const i = (ty * TS + py) * W + tx * TS + px, e = elev[i];
+    w += isW[i]; s += e; m += moist[i]; if (e < mn) mn = e; if (e > mx) mx = e;
+  }
+  const t = ty * GW + tx;
+  tWater[t] = w / 64; tElev[t] = s / 64; tSlope[t] = mx - mn; tForest[t] = m / 64;
+}
+const SLOPE_B = 0.06, SLOPE_R = 0.10;
+const canBuild = new Uint8Array(N), canRoad = new Uint8Array(N), wNear = new Uint8Array(N);
+for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+  const t = y * GW + x, inner = x > 1 && y > 1 && x < GW - 2 && y < GH - 2;
+  canBuild[t] = inner && tWater[t] < 0.1 && tSlope[t] < SLOPE_B && tElev[t] < 0.70 && tElev[t] > SEA + 0.012 ? 1 : 0;
+  canRoad[t] = inner && tWater[t] < 0.3 && tSlope[t] < SLOPE_R && tElev[t] < 0.76 ? 1 : 0;
+}
+for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {      // is there water within 3 tiles?
+  let f = 0;
+  for (let dy = -3; dy <= 3 && !f; dy++) for (let dx = -3; dx <= 3; dx++) { const a = x + dx, b = y + dy; if (a >= 0 && b >= 0 && a < GW && b < GH && tWater[b * GW + a] > 0.5) { f = 1; break; } }
+  wNear[y * GW + x] = f;
+}
+
+/* seasonal terrain bitmaps (spring, summer, autumn, winter) */
+const PAL = [
+  { grass: [128, 182, 92], forest: [84, 146, 72], sand: [226, 210, 154], rock: [142, 138, 128], water: [1, 1, 1] },
+  { grass: [108, 166, 78], forest: [66, 126, 60], sand: [228, 208, 150], rock: [140, 134, 122], water: [1, 1, 1] },
+  { grass: [170, 164, 82], forest: [150, 112, 56], sand: [222, 204, 152], rock: [136, 128, 116], water: [.97, .95, 1] },
+  { grass: [214, 227, 236], forest: [186, 202, 212], sand: [236, 232, 224], rock: [196, 200, 206], water: [1.05, 1.08, 1.12] }
+];
+function paintTerrain(si) {
+  const P = PAL[si], cvs = document.createElement('canvas'); cvs.width = W; cvs.height = H;
+  const c2 = cvs.getContext('2d'), img = new ImageData(W, H), d = img.data;
+  const shallow = [104, 184, 206], deep = [28, 82, 142];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, o = i * 4, nz = (hash2(x, y, 7) - 0.5) * 9;
+    let col;
+    if (isW[i]) {
+      col = mix3(shallow, deep, clamp(wdepth[i] / 0.2, 0, 1));
+      col = [col[0] * P.water[0] + nz * 0.4, col[1] * P.water[1] + nz * 0.4, col[2] * P.water[2] + nz * 0.4];
+    } else {
+      const e = elev[i];
+      col = mix3(P.grass, P.forest, smooth(0.5, 0.68, moist[i]));
+      col = mix3(col, P.sand, 1 - smooth(SEA, SEA + 0.028, e));
+      col = mix3(col, P.rock, smooth(0.7, 0.86, e));
+      const xa = Math.max(0, x - 2), ya = Math.max(0, y - 2), xb = Math.min(W - 1, x + 2), yb = Math.min(H - 1, y + 2);
+      const sh = 1 + clamp((elev[ya * W + xa] - elev[yb * W + xb]) * 3.2, -0.22, 0.22);
+      col = [col[0] * sh + nz, col[1] * sh + nz, col[2] * sh + nz];
+    }
+    d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255;
+  }
+  c2.putImageData(img, 0, 0);
+  return cvs;
+}
+const terrain = [0, 1, 2, 3].map(paintTerrain);
+
+/* =============================================================== WORLD DATA */
+const road = new Uint8Array(N), resv = new Uint8Array(N), trees = new Uint8Array(N);
+const bldAt = new Int16Array(N).fill(-1);
+const B = [], C = [];               // buildings, citizens
+const roadTiles = [];
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'], DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const SEASON_LEN = 8, SPEED = 10, START_HOUR = 6, BASE_MS = 600, MAXPOP = 1900;
+const SPEEDS = [0, 1, 2, 4, 8];
+
+const S = {
+  t: 0, day: 0, hour: START_HOUR, dow: 0, season: 0, frac: 0, speed: 2,
+  treasury: 80, pop: 0, jobs: 0, employed: 0, adults: 0, homeCap: 0, kids: 0,
+  cx: 50, cy: 37, rq: [], wxType: 'clear', wxA: 0, wxB: 0, wxLevel: 0,
+  hist: [], roadVer: 0, baseDirty: true, orderDirty: true, sel: null, msgs: [], milestone: 0, famLog: 0
+};
+const L = { shop: [], cafe: [], park: [], house: [], work: [], school: [] };
+
+/* ----- initial trees (denser inside moist forest regions) */
+{
+  const r = stream('trees');
+  for (let t = 0; t < N; t++) {
+    if (tWater[t] > 0.12 || tElev[t] < SEA + 0.03 || tElev[t] > 0.7) continue;
+    const p = smooth(0.42, 0.64, tForest[t]) * 0.95 + 0.04;
+    let n = 0; for (let k = 0; k < 3; k++) if (r() < p * (k === 2 ? 0.6 : 1)) n++;
+    trees[t] = n;
+  }
+}
+
+/* ============================================================ BUILDING DEFS */
+const BT = {
+  house:   { name: 'House',     cost: 12, build: 4 },
+  shop:    { name: 'Market',    cost: 18, build: 5 },
+  cafe:    { name: 'Café',      cost: 16, build: 4 },
+  office:  { name: 'Office',    cost: 30, build: 7 },
+  factory: { name: 'Workshop',  cost: 28, build: 7 },
+  school:  { name: 'School',    cost: 35, build: 8 },
+  park:    { name: 'Park',      cost: 10, build: 3 },
+  farm:    { name: 'Farm',      cost: 14, build: 4 },
+  hall:    { name: 'Town Hall', cost: 0,  build: 0 }
+};
+const isRes = b => b.type === 'house';
+const capOf = b => b.type === 'house' ? [4, 6, 12][b.level - 1] : 0;
+const jobsOf = b => ({ shop: 3 + 2 * (b.level - 1), cafe: 3, office: 8 + 6 * (b.level - 1), factory: 10 + 4 * (b.level - 1), school: 5, park: 1, farm: 3, hall: 6 })[b.type] || 0;
+const idx = (x, y) => y * GW + x;
+const inb = (x, y) => x >= 0 && y >= 0 && x < GW && y < GH;
+
+function freeTile(t) { return canBuild[t] && !road[t] && bldAt[t] < 0 && !resv[t]; }
+function roadAdj(t) { const x = t % GW, y = (t / GW) | 0; for (const [dx, dy] of DIRS) { const a = x + dx, b = y + dy; if (inb(a, b) && road[idx(a, b)]) return idx(a, b); } return -1; }
+
+function addBuilding(type, x, y, done) {
+  const t = idx(x, y), def = BT[type];
+  const b = { id: B.length, type, x, y, t, level: 1, prog: done ? def.build : 0, need: def.build, done: !!done, upg: 0,
+              res: [], workers: [], students: [], inside: 0, seed: (hash2(x, y, 99) * 1e6) | 0, access: roadAdj(t) };
+  b.cap = capOf(b); b.jobs = jobsOf(b);
+  B.push(b); bldAt[t] = b.id; trees[t] = 0;
+  S.baseDirty = true; S.orderDirty = true;
+  if (done) refreshLists();
+  return b;
+}
+function refreshLists() {
+  for (const k in L) L[k] = [];
+  for (const b of B) {
+    if (!b.done) continue;
+    if (b.type === 'house') L.house.push(b.id); else if (b.type === 'shop') L.shop.push(b.id); else if (b.type === 'cafe') L.cafe.push(b.id); else if (b.type === 'park') L.park.push(b.id); else if (b.type === 'school') L.school.push(b.id);
+    if (b.jobs > 0) L.work.push(b.id);
+  }
+}
+
+/* ------------------------------------------------------------- road laying */
+function layRoad(t) {
+  if (road[t]) return;
+  road[t] = tWater[t] >= 0.3 ? 2 : 1;      // 2 = bridge
+  resv[t] = 0; trees[t] = 0; roadTiles.push(t);
+  S.roadVer++; S.baseDirty = true;
+}
+
+/* ====================================================== PATHFINDING (BFS) */
+const fields = new Map();
+const bq = new Int32Array(N);
+function field(dest) {
+  let f = fields.get(dest);
+  if (f && f.ver === S.roadVer) return f;
+  if (!f) f = { d: new Int16Array(N), ver: 0 };
+  f.d.fill(-1);
+  let h = 0, tl = 0; bq[tl++] = dest; f.d[dest] = 0;
+  while (h < tl) {
+    const t = bq[h++], x = t % GW, y = (t / GW) | 0, dd = f.d[t] + 1;
+    for (let k = 0; k < 4; k++) {
+      const a = x + DIRS[k][0], b = y + DIRS[k][1]; if (!inb(a, b)) continue;
+      const n = idx(a, b); if (road[n] && f.d[n] < 0) { f.d[n] = dd; bq[tl++] = n; }
+    }
+  }
+  f.ver = S.roadVer; fields.set(dest, f); return f;
+}
+/* Roads are never removed, so an old field stays valid for tiles it already knows about;
+   it is only rebuilt when a start tile is unknown to it. */
+function makeRoute(from, to) {
+  if (from < 0 || to < 0) return null;
+  let f = fields.get(to);
+  if (!f || f.d[from] < 0) f = field(to);
+  if (f.d[from] < 0) return null;
+  const route = [from]; let cur = from, px = 0, py = 0;
+  while (f.d[cur] > 0) {
+    const x = cur % GW, y = (cur / GW) | 0; let best = -1;
+    // prefer continuing straight => long clean lines instead of staircases
+    const order = (px || py) ? [[px, py], ...DIRS] : DIRS;
+    for (const [dx, dy] of order) { const a = x + dx, b = y + dy; if (!inb(a, b)) continue; const n = idx(a, b); if (road[n] && f.d[n] === f.d[cur] - 1) { best = n; px = dx; py = dy; break; } }
+    if (best < 0) return null;
+    route.push(best); cur = best;
+  }
+  return route;
+}
+
+/* ================================================================ CITIZENS */
+const FIRST = ['Mia', 'Leo', 'Nora', 'Finn', 'Ada', 'Hugo', 'Ivy', 'Jonas', 'Lena', 'Oskar', 'Pia', 'Theo', 'Zoe', 'Emil', 'Rosa', 'Milo', 'Elsa', 'Otto', 'Greta', 'Felix', 'Clara', 'Arlo', 'Wren', 'Bruno', 'Lotte', 'Sven', 'Maya', 'Kai', 'Tessa', 'Ruben'];
+const SURN = ['Baker', 'Miller', 'Fischer', 'Weaver', 'Hart', 'Brook', 'Alder', 'Thorne', 'Marsh', 'Lind', 'Ferris', 'Holm', 'Quill', 'Reed', 'Stone', 'Vale', 'Wick', 'Moss', 'Perry', 'Dunn'];
+const SHIRTS = ['#e05a4f', '#4f8fe0', '#f2c14e', '#6cc070', '#b06cd6', '#f08d49', '#e8e8e8', '#3fb7b0', '#d9548f', '#8c6a4a'];
+const pick = a => a[(rng() * a.length) | 0];
+
+function spawnFamily(b) {
+  const vac = b.cap - b.res.length; if (vac <= 0) return false;
+  const n = Math.min(vac, 1 + ((rng() * 4) | 0)), sur = pick(SURN);
+  for (let i = 0; i < n; i++) {
+    let kind, age;
+    if (i === 0) { if (rng() < 0.12) { kind = 'senior'; age = 65 + ((rng() * 20) | 0); } else { kind = 'adult'; age = 22 + ((rng() * 40) | 0); } }
+    else if (i === 1) { if (rng() < 0.75) { kind = 'adult'; age = 22 + ((rng() * 40) | 0); } else { kind = 'kid'; age = 5 + ((rng() * 11) | 0); } }
+    else if (rng() < 0.8) { kind = 'kid'; age = 5 + ((rng() * 11) | 0); } else { kind = 'adult'; age = 22 + ((rng() * 40) | 0); }
+    const c = { id: C.length, name: pick(FIRST) + ' ' + sur, kind, age, home: b.id, work: -1, at: b.id, x: b.x + .5, y: b.y + .5, route: null, dest: b.id, tile: b.access,
+      plan: [{ h: 0, place: b.id, act: 'home' }], ev: null, seg: null, segLen: 0, color: pick(SHIRTS),
+      jx: (rng() - .5) * .4, jy: (rng() - .5) * .4, wake: 6 + ((rng() * 3) | 0), bed: 22 + ((rng() * 3) | 0), social: rng(), lunch: rng() < .6, off: (rng() * 7) | 0, act: 'at home' };
+    C.push(c); b.res.push(c.id); b.inside++;
+    if (c.kind === 'adult') S.adults++;
+    if (c.kind === 'kid') S.kids++;
+  }
+  assignJobs();
+  for (let k = S.cplan || 0; k < C.length; k++) makePlan(C[k]);
+  S.cplan = C.length;
+  return true;
+}
+function jobFree(b) { return b.done && b.jobs > 0 && b.workers.length < b.jobs; }
+function assignJobs() {
+  for (const c of C) {
+    if (c.work >= 0) continue;
+    const h = B[c.home];
+    if (c.kind === 'adult') {
+      let best = null, bs = 1e9;
+      for (const id of L.work) { const b = B[id]; if (!jobFree(b)) continue; const s = Math.abs(b.x - h.x) + Math.abs(b.y - h.y) + rng() * 5; if (s < bs) { bs = s; best = b; } }
+      if (best) { c.work = best.id; best.workers.push(c.id); }
+    } else if (c.kind === 'kid') {
+      let best = null, bs = 1e9;
+      for (const id of L.school) { const b = B[id]; if (b.students.length >= 24 * b.level) continue; const s = Math.abs(b.x - h.x) + Math.abs(b.y - h.y); if (s < bs) { bs = s; best = b; } }
+      if (best) { c.work = best.id; best.students.push(c.id); }
+    }
+  }
+}
+
+/* ------------------------------------------------------------ daily plans */
+const wet = () => S.wxType === 'rain' || S.wxType === 'snow';
+function nearestOf(list, fromB, k) {
+  if (!list.length) return null;
+  const a = list.map(id => [Math.abs(B[id].x - fromB.x) + Math.abs(B[id].y - fromB.y), id]).sort((p, q) => p[0] - q[0]);
+  return a[Math.min(a.length - 1, (rng() * Math.min(k, a.length)) | 0)][1];
+}
+function leisure(c, fromB, outdoors) {
+  const wS = L.shop.length ? .3 : 0, wC = L.cafe.length ? .25 + c.social * .3 : 0, wP = (L.park.length && outdoors && !wet()) ? .3 : 0, wF = L.house.length > 3 ? .15 : 0;
+  let r = rng() * (wS + wC + wP + wF), id;
+  if ((r -= wS) < 0) { id = nearestOf(L.shop, fromB, 3); return id == null ? null : { id, act: 'shopping' }; }
+  if ((r -= wC) < 0) { id = nearestOf(L.cafe, fromB, 3); return id == null ? null : { id, act: 'having coffee' }; }
+  if ((r -= wP) < 0) { id = nearestOf(L.park, fromB, 3); return id == null ? null : { id, act: 'strolling in the park' }; }
+  id = nearestOf(L.house.filter(h => h !== c.home), fromB, 6); return id == null ? null : { id, act: 'visiting friends' };
+}
+function shiftFor(c, w, dow) {
+  const wk = dow < 5, s = c.id % 2;
+  switch (w.type) {
+    case 'office': return wk ? [8 + s, 16 + s] : null;
+    case 'factory': return wk ? (s ? [14, 22] : [6, 14]) : null;
+    case 'school': case 'park': return wk ? [8, 16] : null;
+    case 'hall': return wk ? [9, 17] : null;
+    case 'shop': return dow === c.off ? null : (s ? [12, 20] : [8, 16]);
+    case 'cafe': return dow === c.off ? null : (s ? [14, 22] : [9, 17]);
+    case 'farm': return dow === 6 ? null : [6, 15];
+  }
+  return null;
+}
+function makePlan(c) {
+  const dow = S.dow, home = B[c.home], ev = [];
+  const add = (h, place, act) => { const last = ev.length ? ev[ev.length - 1].h : -1; if (h <= last) h = last + 1; if (h > 23) return; ev.push({ h, place, act }); };
+  const outing = (from, to, dur) => { const l = leisure(c, home, true); if (l) { add(from, l.id, l.act); add(Math.min(to, from + dur), c.home, 'home'); } };
+  add(0, c.home, 'home');
+  const w = c.work >= 0 ? B[c.work] : null;
+  if (c.kind === 'adult' && w) {
+    const sh = shiftFor(c, w, dow);
+    if (sh) {
+      add(sh[0], w.id, w.type === 'school' ? 'teaching' : 'working');
+      if (sh[1] - sh[0] >= 8 && c.lunch) {
+        const lp = rng() < .5 ? L.cafe : (wet() ? L.shop : L.park.concat(L.shop));
+        const id = nearestOf(lp, w, 2);
+        if (id != null) { add(sh[0] + 4, id, B[id].type === 'park' ? 'lunch in the park' : 'lunch break'); add(sh[0] + 5, w.id, w.type === 'school' ? 'teaching' : 'working'); }
+      }
+      if (sh[1] <= 19 && rng() < .62) { const l = leisure(c, w, true); if (l) { add(sh[1], l.id, l.act); add(sh[1] + 1 + ((rng() * 2) | 0), c.home, 'home'); } }
+      else add(sh[1], c.home, 'home');
+    } else freeDay(c, home, outing);
+  } else if (c.kind === 'kid') {
+    if (w && dow < 5) {
+      add(8, w.id, 'at school'); add(15, c.home, 'home');
+      if (rng() < .55) { const id = nearestOf(L.park, home, 2); if (id != null && !wet()) { add(15, id, 'playing in the park'); add(17, c.home, 'home'); } }
+    } else {
+      if (rng() < .8) outing(10, 14, 2 + ((rng() * 3) | 0));
+      if (rng() < .7) outing(15, 18, 2 + ((rng() * 2) | 0));
+    }
+  } else if (c.kind === 'senior' || !w) {
+    if (rng() < .7) outing(8 + ((rng() * 3) | 0), 12, 2);
+    if (rng() < .5) { const id = nearestOf(L.cafe, home, 3); if (id != null) { add(14, id, 'having coffee'); add(16, c.home, 'home'); } }
+    if (c.kind === 'adult' && rng() < .3) outing(18, 22, 2);
+  }
+  c.plan = ev;
+}
+function freeDay(c, home, outing) {
+  if (rng() < .55) outing(9 + ((rng() * 3) | 0), 13, 1 + ((rng() * 3) | 0));
+  if (rng() < .5) outing(15 + ((rng() * 2) | 0), 19, 1 + ((rng() * 3) | 0));
+  if (rng() < .3 * (0.4 + c.social)) outing(19, 23, 2);
+}
+
+/* -------------------------------------------------------------- movement */
+function desired(c) {
+  const h = S.hour, p = c.plan; let i = 0;
+  while (i + 1 < p.length && p[i + 1].h <= h) i++;
+  let ev = p[i]; const nx = p[i + 1];
+  if (nx) {
+    if (c.at === -1 && c.dest === nx.place) ev = nx;
+    else {
+      const nb = B[nx.place], fx_ = c.at !== -1 ? B[c.at].x + .5 : c.x, fy_ = c.at !== -1 ? B[c.at].y + .5 : c.y;
+      const need = Math.floor((Math.abs(fx_ - nb.x - .5) + Math.abs(fy_ - nb.y - .5)) * 1.3 / SPEED + .5);
+      if (h + need >= nx.h) ev = nx;
+    }
+  }
+  return ev;
+}
+function startTrip(c, dest) {
+  const b = B[c.at], d = B[dest], r = makeRoute(b.access, d.access);
+  if (!r) return;
+  b.inside--; c.at = -1; c.x = b.x + .5; c.y = b.y + .5; c.route = r; c.dest = dest; c.tile = b.access;
+}
+function reroute(c, dest) {
+  const d = B[dest], f = field(d.access), nxt = c.route && c.route.length ? c.route[0] : -1;
+  let s = c.tile;
+  if (nxt >= 0 && f.d[nxt] >= 0 && (f.d[s] < 0 || f.d[nxt] < f.d[s])) s = nxt;
+  const r = makeRoute(s, d.access); if (!r) return;
+  c.route = r; c.dest = dest;
+}
+function walk(c) {
+  let budget = SPEED, len = 0; const seg = [c.x, c.y];
+  while (budget > 1e-6) {
+    let tx, ty, door = false;
+    if (c.route.length) { const t = c.route[0]; tx = t % GW + .5; ty = ((t / GW) | 0) + .5; }
+    else { const b = B[c.dest]; tx = b.x + .5; ty = b.y + .5; door = true; }
+    const dx = tx - c.x, dy = ty - c.y, d = Math.hypot(dx, dy);
+    if (d <= budget) {
+      c.x = tx; c.y = ty; budget -= d; len += d; seg.push(tx, ty);
+      if (door) { c.at = c.dest; B[c.at].inside++; c.route = null; break; }
+      c.tile = c.route.shift();
+    } else { c.x += dx / d * budget; c.y += dy / d * budget; len += budget; seg.push(c.x, c.y); budget = 0; }
+  }
+  c.seg = seg; c.segLen = len;
+}
+function stepCitizen(c) {
+  const ev = desired(c); c.ev = ev; c.seg = null;
+  if (c.at !== -1) { if (ev.place !== c.at) startTrip(c, ev.place); }
+  else if (c.dest !== ev.place) reroute(c, ev.place);
+  if (c.at === -1) walk(c);
+  if (c.at === -1) c.act = 'on the way to ' + BT[B[c.dest].type].name.toLowerCase();
+  else if (ev.place === c.at) c.act = ev.act === 'home' ? ((S.hour < c.wake || S.hour >= c.bed) ? 'sleeping' : 'relaxing at home') : ev.act;
+  else c.act = 'lingering';
+}
+
+/* ================================================================== GROWTH */
+function logMsg(txt) { S.msgs.push({ txt, t: performance.now() }); if (S.msgs.length > 6) S.msgs.shift(); }
+function countStats() {
+  let cap = 0, jobs = 0, emp = 0, cons = 0;
+  for (const b of B) { if (!b.done) { cons++; continue; } cap += b.cap; jobs += b.jobs; emp += b.workers.length; if (b.upg > 0) cons += 0.5; }
+  S.homeCap = cap; S.jobs = jobs; S.employed = emp; S.cons = cons; S.pop = C.length;
+}
+function haveCount(type) { let n = 0; for (const b of B) if (b.type === type) n++; return n; }
+function chooseType() {
+  const P = S.pop, vacant = S.homeCap - P, free = S.jobs - S.employed, have = {};
+  for (const k in BT) have[k] = 0; for (const b of B) have[b.type]++;
+  const want = {
+    shop: Math.max(1, Math.round(P / 16)), cafe: Math.floor(P / 38), office: P >= 24 ? Math.floor(P / 30) : 0,
+    factory: P >= 16 ? Math.floor(P / 42) : 0, school: (P >= 30 && S.kids >= 5) ? 1 + Math.floor(P / 160) : 0,
+    park: P >= 20 ? Math.floor(P / 34) : 0, farm: Math.min(6, 1 + Math.floor(P / 60))
+  };
+  const w = {};
+  let tot = 0;
+  for (const k in want) { const d = want[k] - have[k]; if (d > 0) { w[k] = d * (k === 'shop' || k === 'office' ? 1.2 : 1); tot += w[k]; } }
+  if (free < 3 + P * 0.08) {     // not enough jobs for newcomers: open something that employs people
+    const okJ = { shop: 1, cafe: P >= 12, office: P >= 22, factory: P >= 14, farm: P >= 10 && have.farm < 6 };
+    for (const k in okJ) if (okJ[k]) { w[k] = (w[k] || 0) + 1.3; tot += 1.3; }
+  }
+  if (vacant < 4 + P * 0.05 && (free >= 2 || P < 12) && P < MAXPOP) { w.house = 3.2; tot += 3.2; }
+  if (tot <= 0) return null;
+  let r = rng() * tot; for (const k in w) if ((r -= w[k]) < 0) return k;
+  return null;
+}
+function scoreSite(type, t) {
+  const x = t % GW, y = (t / GW) | 0, dc = Math.hypot(x - S.cx, y - S.cy), wn = wNear[t];
+  let res3 = 0, res6 = 0, res8 = 0, com4 = 0, off4 = 0, ind6 = 0, park6 = 0;
+  for (const b of B) {
+    const d = Math.hypot(b.x - x, b.y - y); if (d > 8.5) continue;
+    if (b.type === 'house') { if (d <= 3) res3++; if (d <= 6) res6++; res8++; }
+    else if (b.type === 'shop' || b.type === 'cafe') { if (d <= 4) com4++; }
+    else if (b.type === 'office') { if (d <= 4) off4++; }
+    else if (b.type === 'factory') { if (d <= 6) ind6++; }
+    else if (b.type === 'park') { if (d <= 6) park6++; }
+  }
+  switch (type) {
+    case 'house': return 5 - 0.14 * dc + Math.min(park6, 1) * .9 + Math.min(com4, 2) * .5 + wn * .8 - ind6 * 1.3 + Math.min(res6, 6) * .15;
+    case 'shop': return 2.6 - 0.1 * dc + 0.28 * Math.min(res8, 14) - 1.3 * com4 - (res8 < 2 ? 3 : 0);
+    case 'cafe': return 2.4 - 0.08 * dc + 0.2 * Math.min(res8, 12) + wn + Math.min(park6, 1) * .8 - 1.2 * com4;
+    case 'office': return 3 - 0.12 * dc + 0.45 * Math.min(com4 + off4, 4) - 0.6 * ind6;
+    case 'factory': return 1 + 0.12 * Math.min(dc, 25) - res3 - 0.45 * res6 + (x > S.cx ? .8 : 0) - .8 * com4 - (dc < 6 ? 3 : 0);
+    case 'school': return 3 - 0.1 * dc + 0.2 * Math.min(res8, 12);
+    case 'park': return 2.3 + 0.2 * Math.min(res6, 10) - 2.5 * park6 + wn * 1.2 - 0.05 * dc;
+    case 'farm': return 2 + 0.1 * Math.min(dc, 20) - 0.8 * res6 - (tForest[t] > .58 ? 2 : 0);
+    case 'hall': return 6 - dc;
+  }
+  return -9;
+}
+function frontier() { const o = []; for (let t = 0; t < N; t++) if (freeTile(t) && roadAdj(t) >= 0) o.push(t); return o; }
+function bestSite(type, cands, thr) {
+  let best = -1, bs = thr;
+  for (const t of cands) { const s = scoreSite(type, t) + rng() * .9; if (s > bs) { bs = s; best = t; } }
+  return best;
+}
+function place(type, t, done) {
+  const b = addBuilding(type, t % GW, (t / GW) | 0, done);
+  if (!done) S.treasury -= BT[type].cost;
+  return b;
+}
+
+/* ---- road expansion: grows organic grids, loops and short bridges */
+function planRoad() {
+  if (!roadTiles.length) return;
+  let best = null, bs = -1e9;
+  for (let k = 0; k < 70; k++) {
+    const t0 = roadTiles[(rng() * roadTiles.length) | 0], x0 = t0 % GW, y0 = (t0 / GW) | 0;
+    const [dx, dy] = DIRS[(rng() * 4) | 0], len = 3 + ((rng() * 8) | 0);
+    const tiles = []; let cx = x0, cy = y0, wetRun = 0, wets = 0, connected = false, ok = true;
+    for (let i = 0; i < len; i++) {
+      cx += dx; cy += dy; if (!inb(cx, cy)) break;
+      const t = idx(cx, cy);
+      if (road[t]) { if (i === 0) ok = false; else connected = true; break; }
+      if (resv[t] || bldAt[t] >= 0) break;
+      const w = tWater[t] >= 0.3;
+      if (w) { if (++wetRun > 4) break; wets++; } else { if (!canRoad[t]) break; wetRun = 0; }
+      // touching a different road = junction: stop here
+      let touch = false;
+      for (const [ax, ay] of DIRS) { const a = cx + ax, b = cy + ay; if (!inb(a, b)) continue; const n = idx(a, b); if (road[n] && n !== idx(cx - dx, cy - dy)) touch = true; }
+      tiles.push(t); if (touch) { connected = true; break; }
+    }
+    if (!ok) continue;
+    while (tiles.length && tWater[tiles[tiles.length - 1]] >= 0.3 && !connected) tiles.pop();
+    if (tiles.length < 2) continue;
+    let gain = 0, bridge = 0, dsum = 0;
+    for (const t of tiles) {
+      const x = t % GW, y = (t / GW) | 0; dsum += Math.hypot(x - S.cx, y - S.cy);
+      if (tWater[t] >= 0.3) { bridge++; continue; }
+      for (const [ax, ay] of DIRS) { if (ax === dx && ay === dy || ax === -dx && ay === -dy) continue; const a = x + ax, b = y + ay; if (inb(a, b) && freeTile(idx(a, b)) && roadAdj(idx(a, b)) < 0) gain++; }
+    }
+    const s = gain - dsum / tiles.length * 0.14 + (connected ? 2 : 0) - bridge * 2.2 + rng() * 1.5;
+    if (s > bs) { bs = s; best = { tiles, bridge }; }
+  }
+  if (!best) return false;
+  const cost = best.tiles.length * 1.2 + best.bridge * 3;
+  if (S.treasury < cost) return false;
+  S.treasury -= cost;
+  for (const t of best.tiles) { resv[t] = 1; S.rq.push(t); }
+  if (best.bridge && !S.bridgeLogged) { S.bridgeLogged = true; logMsg('A new bridge is being built across the water'); }
+  return true;
+}
+
+function tryUpgrade() {
+  for (let k = 0; k < 8; k++) {
+    const b = B[(rng() * B.length) | 0]; if (!b.done || b.upg > 0) continue;
+    const dc = Math.hypot(b.x - S.cx, b.y - S.cy); let cost = 0;
+    let res6 = 0; for (const o of B) if (o.type === 'house' && Math.hypot(o.x - b.x, o.y - b.y) <= 6) res6++;
+    if (b.type === 'house' && b.level === 1 && dc < 24 && res6 >= 4) cost = 22;
+    else if (b.type === 'house' && b.level === 2 && dc < 14 && res6 >= 7) cost = 45;
+    else if (b.type === 'office' && b.level < 3 && dc < 18) cost = 40 + b.level * 15;
+    else if (b.type === 'factory' && b.level < 2) cost = 35;
+    else if (b.type === 'shop' && b.level < 2 && dc < 16) cost = 25;
+    if (!cost || S.treasury < cost) continue;
+    S.treasury -= cost; b.upg = 3 + ((rng() * 3) | 0); b.upgMax = b.upg; return true;
+  }
+  return false;
+}
+
+function growth() {
+  let n = 3; while (n-- > 0 && S.rq.length) layRoad(S.rq.shift());
+  if (S.cons >= 1 + Math.floor(S.pop / 50)) return;
+  if (rng() > 0.45) return;
+  if (S.pop > 25 && rng() < 0.2 && tryUpgrade()) return;
+  const type = chooseType(); if (!type) return;
+  if (S.treasury < BT[type].cost) return;
+  const cands = frontier();
+  if (cands.length < 5 + S.pop * 0.03 && !S.rq.length) planRoad();
+  const t = bestSite(type, cands, type === 'house' ? 0 : 0.3);
+  if (t >= 0) {
+    const b = place(type, t, false);
+    if (type === 'park' || type === 'school') logMsg('Construction of a ' + BT[type].name.toLowerCase() + ' has started');
+  } else if (!S.rq.length) planRoad();
+}
+
+function construction() {
+  for (const b of B) {
+    if (!b.done) {
+      if (++b.prog >= b.need) {
+        b.done = true; refreshLists(); S.baseDirty = true;
+        const first = B.filter(o => o.type === b.type && o.done).length === 1;
+        if (b.type === 'cafe' && first) logMsg('The first café opened its doors');
+        else if (b.type === 'school' && first) logMsg('A school opened - the kids have somewhere to go!');
+        else if (b.type === 'park') logMsg('A new park has opened');
+        else if (b.type === 'factory' && first) logMsg('The first workshop opened');
+        else if (b.type === 'office' && first) logMsg('An office building opened downtown');
+        assignJobs();
+      }
+    } else if (b.upg > 0 && --b.upg === 0) {
+      b.level++; b.cap = capOf(b); b.jobs = jobsOf(b); S.baseDirty = true;
+      if (b.type === 'house' && b.level === 3) logMsg('An apartment block was built');
+      if (b.type === 'office' && b.level === 3) logMsg('An office tower now dominates the skyline');
+    }
+  }
+}
+function immigration() {
+  if (S.pop >= MAXPOP) return;
+  const free = S.jobs - S.employed; let arrivals = 0;
+  for (const id of L.house) {
+    const b = B[id]; if (b.res.length >= b.cap) continue;
+    if ((free > 0 || S.pop < 12) && rng() < 0.3) {
+      const before = C.length;
+      if (spawnFamily(b)) { arrivals++; S.famLog++; if (S.famLog % 5 === 1) logMsg('A new family moved in (' + (C.length - before) + ' new neighbours)'); }
+      if (arrivals >= 2) break;
+    }
+  }
+  const m = [25, 50, 100, 200, 300, 500, 750, 1000, 1500][S.milestone];
+  if (m && S.pop >= m) { logMsg('Population reached ' + m + '!'); S.milestone++; }
+}
+function treesGrow() {
+  for (let k = 0; k < 4; k++) {
+    const t = (rng() * N) | 0;
+    if (trees[t] >= 3 || road[t] || resv[t] || bldAt[t] >= 0 || tWater[t] > 0.05 || tElev[t] < SEA + 0.03 || tElev[t] > 0.68 || tForest[t] < 0.42) continue;
+    if (rng() < 0.2) { trees[t]++; S.baseDirty = true; }
+  }
+}
+
+/* ================================================================== CLOCK */
+function startDay() {
+  S.season = Math.floor(S.day / SEASON_LEN) % 4; S.dow = S.day % 7;
+  if (S.day > 0 && S.day % SEASON_LEN === 0) { S.baseDirty = true; logMsg(SEASONS[S.season] + ' has arrived'); }
+  const r = rng(), pr = [.25, .15, .3, 0][S.season];
+  if (S.season === 3 ? r < .38 : r < pr) { S.wxType = S.season === 3 ? 'snow' : 'rain'; S.wxA = 5 + ((rng() * 12) | 0); S.wxB = S.wxA + 3 + ((rng() * 6) | 0); }
+  else { S.wxType = 'clear'; S.wxA = S.wxB = 0; }
+  fields.size > 800 && fields.clear();
+  if (S.day % 3 === 0) fields.clear();              // let routes pick up shortcuts from new roads
+  assignJobs();
+  for (const c of C) makePlan(c);
+  S.hist.push(C.length);
+}
+let lastWx = false;
+function tick() {
+  S.t++;
+  const total = S.t + START_HOUR; S.hour = total % 24;
+  if (S.hour === 0) { S.day = Math.floor(total / 24); startDay(); }
+  const active = S.wxType !== 'clear' && S.hour >= S.wxA && S.hour < S.wxB;
+  if (active && !lastWx) logMsg(S.wxType === 'snow' ? 'It started to snow' : 'It started to rain');
+  lastWx = active; S.wxActive = active;
+  countStats();
+  S.treasury += 1.2 + S.employed * 0.06 + S.pop * 0.015 - roadTiles.length * 0.004 - B.length * 0.01;
+  construction(); growth(); immigration(); treesGrow();
+  for (const c of C) stepCitizen(c);
+}
+
+/* =============================================================== INIT CITY */
+function initCity() {
+  // find a flat, buildable meadow near some water for the first settlement
+  let best = -1, bs = -1;
+  for (let cy = 16; cy < GH - 16; cy++) for (let cx = 22; cx < GW - 22; cx++) {
+    let ok = 0, tot = 0;
+    for (let dy = -5; dy <= 5; dy++) for (let dx = -9; dx <= 9; dx++) { tot++; if (canBuild[idx(cx + dx, cy + dy)]) ok++; }
+    if (ok / tot < .93) continue;
+    let wd = 99; for (let dy = -16; dy <= 16; dy++) for (let dx = -16; dx <= 16; dx++) { const a = cx + dx, b = cy + dy; if (inb(a, b) && tWater[idx(a, b)] > .5) wd = Math.min(wd, Math.abs(dx) + Math.abs(dy)); }
+    const s = ok / tot * 10 + (wd < 99 ? 4 - Math.abs(wd - 10) * .15 : 0) - Math.hypot(cx - 50, cy - 37) * .08;
+    if (s > bs) { bs = s; best = idx(cx, cy); }
+  }
+  if (best < 0) best = idx(50, 37);
+  S.cx = best % GW; S.cy = (best / GW) | 0;
+  // main street + cross street
+  for (const [dx, dy, len] of [[1, 0, 8], [-1, 0, 8], [0, 1, 5], [0, -1, 5]]) {
+    layRoad(idx(S.cx, S.cy));
+    for (let i = 1; i <= len; i++) { const a = S.cx + dx * i, b = S.cy + dy * i, t = idx(a, b); if (!inb(a, b) || !canRoad[t] || tWater[t] >= 0.3) break; layRoad(t); }
+  }
+  // first buildings
+  const first = ['hall', 'house', 'house', 'house', 'house', 'shop', 'farm'];
+  for (const type of first) {
+    const c = frontier(), t = bestSite(type, c, -99);
+    if (t >= 0) { const b = place(type, t, true); if (type === 'house') spawnFamily(b); }
+  }
+  refreshLists(); assignJobs();
+  for (const c of C) makePlan(c);
+  S.cplan = C.length;
+  S.hist.push(C.length);
+  countStats();
+  logMsg('A small settlement is founded...');
+}
+initCity();
+
+/* ============================================================== RENDERING */
+const TREECOL = [
+  ['#5fa650', '#6dbb5a', '#4f9345', '#f2b6cf'], ['#3f8a3c', '#4a9a44', '#357a36', '#5aa84d'],
+  ['#c8742c', '#d9a23a', '#a8472a', '#7d9a3a'], ['#dfe8ec', '#c9d6dc', '#b7c5cc', '#e9f0f2']
+];
+const ROOF = ['#b5523b', '#a4452f', '#8b5a3c', '#4f6d8f', '#6a8f5a', '#c26a3a', '#7a4e6e'];
+const WALL = ['#f1e4c8', '#e8d5b0', '#f4efe2', '#dcc9a6', '#e9d8c4'];
+const base = document.createElement('canvas'); base.width = W; base.height = H;
+const bctx = base.getContext('2d');
+
+function renderBase() {
+  const c = bctx, si = S.season; c.clearRect(0, 0, W, H);
+  const cols = TREECOL[si];
+  for (let t = 0; t < N; t++) {
+    const n = trees[t]; if (!n) continue;
+    const x = t % GW, y = (t / GW) | 0, hill = tElev[t] > 0.57;
+    for (let i = 0; i < n; i++) {
+      const hx = hash2(x, y, i * 7 + 1), hy = hash2(x, y, i * 7 + 2), hv = hash2(x, y, i * 7 + 3);
+      const px = x * TS + 2 + hx * 4.5 + i * .4, py = y * TS + 2.5 + hy * 4.5, r = 2 + hv * 1.1;
+      c.fillStyle = 'rgba(0,0,0,.2)'; c.beginPath(); c.arc(px + .9, py + 1.3, r, 0, 6.3); c.fill();
+      if (hill && hv < .5) {       // conifer
+        c.fillStyle = si === 3 ? '#d4e0e4' : '#2f6b45'; c.beginPath(); c.moveTo(px, py - r - 1.2); c.lineTo(px + r, py + r); c.lineTo(px - r, py + r); c.fill();
+        c.fillStyle = 'rgba(255,255,255,.15)'; c.beginPath(); c.moveTo(px, py - r - 1.2); c.lineTo(px - r, py + r); c.lineTo(px - .5, py + r); c.fill();
+      } else {
+        c.fillStyle = (si === 0 && hv > .965) ? cols[3] : cols[(hv * 3) | 0];
+        c.beginPath(); c.arc(px, py, r, 0, 6.3); c.fill();
+        c.fillStyle = 'rgba(255,255,255,.2)'; c.beginPath(); c.arc(px - .7, py - .8, r * .5, 0, 6.3); c.fill();
+      }
+    }
+  }
+  // roads: dark outline pass, then light surface pass, so junctions merge cleanly
+  for (let pass = 0; pass < 2; pass++) {
+    for (const t of roadTiles) {
+      const x = t % GW, y = (t / GW) | 0, px = x * TS, py = y * TS, br = road[t] === 2;
+      const m = pass === 0 ? 1 : 2, w = pass === 0 ? 6 : 4;
+      c.fillStyle = pass === 0 ? (br ? '#5a3f26' : '#5b5e69') : (br ? '#b98b52' : '#9a9ca6');
+      c.fillRect(px + m, py + m, w, w);
+      for (const [dx, dy] of DIRS) {
+        const a = x + dx, b = y + dy; if (!inb(a, b) || !road[idx(a, b)]) continue;
+        if (dx === 1) c.fillRect(px + 4, py + m, 4, w); else if (dx === -1) c.fillRect(px, py + m, 4, w);
+        else if (dy === 1) c.fillRect(px + m, py + 4, w, 4); else c.fillRect(px + m, py, w, 4);
+      }
+    }
+  }
+  // bridge planks
+  c.fillStyle = 'rgba(70,45,20,.55)';
+  for (const t of roadTiles) if (road[t] === 2) { const x = (t % GW) * TS, y = ((t / GW) | 0) * TS; c.fillRect(x + 2, y + 3, 4, 1); c.fillRect(x + 2, y + 5, 4, 1); }
+  S.baseDirty = false; S.baseSeason = si;
+}
+
+/* glow sprites for night lighting */
+function glowSprite(r, g, b) {
+  const s = document.createElement('canvas'); s.width = s.height = 48; const c = s.getContext('2d');
+  const gr = c.createRadialGradient(24, 24, 0, 24, 24, 24); gr.addColorStop(0, `rgba(${r},${g},${b},.9)`); gr.addColorStop(.35, `rgba(${r},${g},${b},.35)`); gr.addColorStop(1, `rgba(${r},${g},${b},0)`);
+  c.fillStyle = gr; c.fillRect(0, 0, 48, 48); return s;
+}
+const GLOW = glowSprite(255, 205, 120), GLOW_COOL = glowSprite(190, 220, 255);
+
+const R = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
+function drawSite(b, px, py) {
+  const p = b.prog / b.need;
+  R(px + .5, py + .5, 7, 7, '#a58f69'); R(px + 1, py + 1, 6, 1, 'rgba(0,0,0,.1)');
+  R(px + 1.5, py + 7 - 1 - p * 5, 5, 1 + p * 5, WALL[b.seed % WALL.length]);
+  ctx.strokeStyle = '#d9a640'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px + 1, py + 7); ctx.lineTo(px + 1, py + 1); ctx.moveTo(px + 7, py + 7); ctx.lineTo(px + 7, py + 1); ctx.moveTo(px + 1, py + 3.5); ctx.lineTo(px + 7, py + 3.5); ctx.stroke();
+  ctx.strokeStyle = '#e8b830'; ctx.beginPath(); ctx.moveTo(px + 6.5, py + 7); ctx.lineTo(px + 6.5, py - 2); ctx.lineTo(px + 2, py - 2); ctx.stroke();
+}
+function drawBuilding(b, now) {
+  const px = b.x * TS, py = b.y * TS, s = b.seed, si = S.season, snow = si === 3;
+  if (!b.done) { drawSite(b, px, py); return; }
+  const roof = ROOF[s % ROOF.length], wall = WALL[(s >> 3) % WALL.length];
+  R(px + 1, py + 6.5, 7, 1.5, 'rgba(0,0,0,.22)');
+  switch (b.type) {
+    case 'house': {
+      if (b.level === 1 || b.level === 2) {
+        const hgt = b.level === 1 ? 3 : 4, top = 7 - hgt;
+        R(px + 1, py + top, 6, hgt, wall);
+        ctx.fillStyle = roof; ctx.beginPath(); ctx.moveTo(px, py + top + .5); ctx.lineTo(px + 4, py + top - 3.3); ctx.lineTo(px + 8, py + top + .5); ctx.fill();
+        if (snow) { ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.beginPath(); ctx.moveTo(px + 1.4, py + top - .4); ctx.lineTo(px + 4, py + top - 3.3); ctx.lineTo(px + 6.6, py + top - .4); ctx.fill(); }
+        R(px + 3.5, py + 5, 1, 2, '#6b4a2b');
+        if (b.level === 2) { R(px + 1.7, py + 4, 1, 1, '#8fb8d8'); R(px + 5.3, py + 4, 1, 1, '#8fb8d8'); R(px + 5.6, py + top - 3, 1, 2.5, '#7a5a4a'); }
+      } else {
+        R(px + .5, py - 2, 7, 9, '#b9795f'); R(px + .5, py - 2, 7, 1.5, '#8a8f98');
+        for (let r = 0; r < 3; r++) for (let q = 0; q < 2; q++) { R(px + 1.5 + q * 3, py + .2 + r * 2.4, 1.5, 1.3, '#a9c8e0'); }
+        R(px + 3, py + 5.5, 2, 1.5, '#5b4636');
+        if (snow) R(px + .5, py - 2.4, 7, .9, '#fff');
+      }
+      break;
+    }
+    case 'shop': {
+      const hgt = b.level === 2 ? 5 : 4;
+      R(px + .5, py + 7 - hgt, 7, hgt, wall); R(px + .5, py + 7 - hgt - 1, 7, 1, snow ? '#f5f5f5' : '#a8623e');
+      for (let i = 0; i < 7; i++) R(px + .5 + i, py + 7 - hgt, 1, 1.4, i % 2 ? '#fdf6e8' : '#d9473d');
+      R(px + 3, py + 5, 2, 2, '#7a5a3a'); R(px + 1, py + 5, 1.5, 1.2, '#9ec8e0'); R(px + 5.5, py + 5, 1.5, 1.2, '#9ec8e0');
+      break;
+    }
+    case 'cafe': {
+      R(px + 1, py + 3, 6, 4, '#c58b5d'); R(px + .5, py + 2, 7, 1.5, '#4f7d6b'); R(px + 1, py + 1.3, 6, .8, snow ? '#f5f5f5' : '#385b4d');
+      R(px + 3, py + 4.8, 2, 2.2, '#5a3b25'); R(px + 1.2, py + 4.4, 1.3, 1.1, '#f3e1a8'); R(px + 5.5, py + 4.4, 1.3, 1.1, '#f3e1a8');
+      R(px + .3, py + 6.6, 1, 1, '#d9b36a'); R(px + 6.7, py + 6.6, 1, 1, '#d9b36a');
+      break;
+    }
+    case 'office': {
+      const hh = 6 + b.level * 2.4, top = py + 7 - hh;
+      R(px + 1, top, 6, hh, '#7d93aa'); R(px + 1, top, 6, 1, '#a9bdd0'); R(px + 6.2, top, .8, hh, 'rgba(0,0,0,.18)');
+      for (let r = 0; r < hh - 2; r += 2) { R(px + 1.8, top + 1.6 + r, 1.2, 1, '#cfe6f5'); R(px + 3.6, top + 1.6 + r, 1.2, 1, '#cfe6f5'); }
+      if (b.level >= 3) R(px + 3.7, top - 2, .6, 2, '#555');
+      if (snow) R(px + 1, top - .5, 6, 1, '#fff');
+      break;
+    }
+    case 'factory': {
+      R(px, py + 3, 8, 4, '#a07f66'); R(px, py + 3, 8, 1, '#7d6350');
+      ctx.fillStyle = snow ? '#eee' : '#6f5646'; ctx.beginPath(); ctx.moveTo(px, py + 3); ctx.lineTo(px + 2, py + 1); ctx.lineTo(px + 2, py + 3); ctx.lineTo(px + 4, py + 1); ctx.lineTo(px + 4, py + 3); ctx.fill();
+      R(px + 6, py - 2, 1.6, 5.5, '#5d4a42'); R(px + 6, py - 2, 1.6, 1, '#a8523a'); R(px + 1, py + 5, 1.5, 1.4, '#e0cf8c'); R(px + 4, py + 5, 1.5, 1.4, '#e0cf8c');
+      if (b.level > 1) R(px + 3, py - 1, 1.2, 4, '#5d4a42');
+      break;
+    }
+    case 'school': {
+      R(px, py + 2.5, 8, 4.5, '#e8c46a'); R(px - .3, py + 1.6, 8.6, 1.3, '#a8452f'); R(px + 3, py + .3, 2, 1.5, '#d9b24a');
+      R(px + 3.4, py + 5, 1.2, 2, '#6b4a2b'); for (let i = 0; i < 3; i++) R(px + .8 + i * 2.7, py + 3.6, 1.2, 1, '#8fb8d8');
+      R(px + 7.2, py - 1, .5, 3, '#555'); R(px + 7.7, py - 1, 1.2, 1, '#d9473d');
+      break;
+    }
+    case 'park': {
+      R(px, py, 8, 8, snow ? '#e6eef2' : (si === 2 ? '#a9ad62' : '#86c872'));
+      R(px + 3.5, py, 1, 8, '#d9ceb2'); R(px, py + 3.5, 8, 1, '#d9ceb2');
+      if (!snow) { R(px + 5.5, py + 5.5, 2, 1.5, '#7ec4de'); }
+      for (const [tx, ty] of [[1.8, 1.8], [6, 1.6], [1.8, 6]]) { ctx.fillStyle = TREECOL[si][1 + ((s + tx) | 0) % 2]; ctx.beginPath(); ctx.arc(px + tx, py + ty, 1.7, 0, 6.3); ctx.fill(); }
+      if (si < 2) { R(px + 5.2, py + 2, .8, .8, '#f4a7c0'); R(px + 6.4, py + 3, .8, .8, '#f6e27a'); }
+      break;
+    }
+    case 'farm': {
+      const f = ['#9fd36a', '#e3c25c', '#c9a15a', '#eef3f5'][si], f2 = ['#7fb855', '#cfa845', '#a9814a', '#d4dde2'][si];
+      R(px, py, 8, 8, f); for (let i = 0; i < 4; i++) R(px, py + 1 + i * 2, 8, 1, f2);
+      R(px + .5, py + .3, 3, 3, '#b84a3a'); R(px + .3, py - .6, 3.4, 1.3, snow ? '#fff' : '#e9e0cf'); R(px + 1.5, py + 1.6, 1, 1.7, '#fdf5e5');
+      break;
+    }
+    case 'hall': {
+      R(px - 1, py + 2.5, 10, 4.5, '#efe3c8'); ctx.fillStyle = '#9c3f34'; ctx.beginPath(); ctx.moveTo(px - 1.5, py + 3); ctx.lineTo(px + 4, py - .5); ctx.lineTo(px + 9.5, py + 3); ctx.fill();
+      R(px + 3, py - 5, 2, 5, '#d8cba8'); ctx.fillStyle = '#9c3f34'; ctx.beginPath(); ctx.moveTo(px + 2.6, py - 5); ctx.lineTo(px + 4, py - 7); ctx.lineTo(px + 5.4, py - 5); ctx.fill();
+      R(px + 3.5, py - 3.8, 1, 1, '#2d2d2d'); for (let i = 0; i < 4; i++) R(px + i * 2.4 - .3, py + 3.5, .8, 3.5, '#fffaf0'); R(px + 3.6, py + 5, 1, 2, '#6b4a2b');
+      break;
+    }
+  }
+  if (b.upg > 0) { // scaffolding while upgrading
+    ctx.strokeStyle = 'rgba(232,184,48,.95)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px, py + 7); ctx.lineTo(px, py - 3); ctx.moveTo(px + 8, py + 7); ctx.lineTo(px + 8, py - 3); ctx.moveTo(px, py + 1); ctx.lineTo(px + 8, py + 1); ctx.moveTo(px, py + 4); ctx.lineTo(px + 8, py + 4); ctx.stroke();
+  }
+}
+
+/* sky tint */
+const KF = [[0, [74, 86, 148]], [4.5, [78, 90, 152]], [6, [160, 135, 160]], [7.5, [255, 215, 185]], [9.5, [255, 255, 255]], [16.5, [255, 255, 255]], [18, [255, 208, 160]], [19.5, [205, 125, 125]], [21, [100, 100, 165]], [24, [74, 86, 148]]];
+function skyTint(h) { for (let i = 0; i < KF.length - 1; i++) if (h <= KF[i + 1][0]) { const t = (h - KF[i][0]) / (KF[i + 1][0] - KF[i][0]); return mix3(KF[i][1], KF[i + 1][1], t); } return KF[0][1]; }
+
+/* cosmetic particles */
+const sparkles = []; for (let k = 0, g = 0; k < 70 && g < 4000; g++) { const x = (fx() * W) | 0, y = (fx() * H) | 0; if (isW[y * W + x]) { sparkles.push({ x, y, p: fx() * 6.3, s: .6 + fx() }); k++; } }
+const clouds = []; for (let k = 0; k < 6; k++) clouds.push({ x: fx() * W, y: fx() * H, r: 50 + fx() * 50, v: 4 + fx() * 6 });
+const birds = []; for (let k = 0; k < 7; k++) birds.push({ x: fx() * W, y: 60 + fx() * 400, v: 14 + fx() * 8, p: fx() * 6, dy: (fx() - .5) * 4 });
+const drops = []; for (let k = 0; k < 220; k++) drops.push({ x: fx() * W, y: fx() * H, v: .6 + fx() * .6, p: fx() * 6.3 });
+
+function walkPos(c) {
+  if (!c.seg) return null;
+  const dist = S.frac * SPEED;
+  if (c.at !== -1 ? dist >= c.segLen : false) return null;
+  let d = Math.min(dist, c.segLen), s = c.seg;
+  for (let i = 0; i + 3 < s.length; i += 2) {
+    const dx = s[i + 2] - s[i], dy = s[i + 3] - s[i + 1], l = Math.hypot(dx, dy);
+    if (d <= l || i + 4 >= s.length) { const t = l > 0 ? Math.min(1, d / l) : 0; return [s[i] + dx * t, s[i + 1] + dy * t]; }
+    d -= l;
+  }
+  return [s[0], s[1]];
+}
+
+let lastNow = 0;
+function render(now) {
+  const dt = Math.min(0.1, (now - lastNow) / 1000); lastNow = now;
+  const hf = (S.hour + S.frac) % 24;
+  if (S.baseDirty || S.baseSeason !== S.season) renderBase();
+  // terrain (cross-fade between seasons)
+  const dd = (S.day % SEASON_LEN) + hf / 24;
+  ctx.globalAlpha = 1;
+  if (S.day >= SEASON_LEN && dd < 1.5) { ctx.drawImage(terrain[(S.season + 3) % 4], 0, 0); ctx.globalAlpha = dd / 1.5; }
+  ctx.drawImage(terrain[S.season], 0, 0); ctx.globalAlpha = 1;
+  const tint = skyTint(hf), dark = clamp(1 - (tint[0] + tint[1] + tint[2]) / 765 * 1.0, 0, 1), lightA = clamp((dark - 0.2) / 0.35, 0, 1), day = 1 - lightA;
+  // water glitter
+  if (day > 0.2) for (const s of sparkles) { const a = Math.sin(now / 500 * s.s + s.p); if (a > .6) { ctx.fillStyle = `rgba(255,255,255,${(a - .6) * 1.6 * day})`; ctx.fillRect(s.x, s.y, 1.5, 1); } }
+  ctx.drawImage(base, 0, 0);
+  if (S.orderDirty) { S.order = B.slice().sort((a, b) => a.y - b.y || a.x - b.x); S.orderDirty = false; }
+  for (const b of S.order) drawBuilding(b, now);
+  // chimney smoke
+  for (const b of S.order) {
+    if (!b.done) continue;
+    const big = b.type === 'factory' && b.inside > 0, cosy = b.type === 'house' && b.level < 3 && (S.season === 3 || (S.season === 2 && (hf > 17 || hf < 8))) && b.inside > 0;
+    if (!big && !cosy) continue;
+    for (let k = 0; k < 3; k++) {
+      const ph = ((now * (big ? .00035 : .0003) + k / 3 + b.seed * .013) % 1), ox = big ? b.x * TS + 6.8 : b.x * TS + 6.2, oy = big ? b.y * TS - 2 : b.y * TS - 1;
+      ctx.fillStyle = `rgba(235,235,240,${(1 - ph) * (big ? .55 : .4)})`;
+      ctx.beginPath(); ctx.arc(ox + ph * 7 + Math.sin(ph * 6 + b.seed) * .8, oy - ph * 13, (big ? 1.3 : .9) + ph * 2.2, 0, 6.3); ctx.fill();
+    }
+  }
+  // citizens
+  const ppos = [];
+  for (const c of C) {
+    const p = walkPos(c); if (!p) continue;
+    const x = (p[0] + c.jx * .5) * TS, y = (p[1] + c.jy * .5) * TS;
+    R(x - 1, y + .6, 2, 1, 'rgba(0,0,0,.25)'); R(x - 1, y - 1, 2, 2, c.color); R(x - .5, y - 2, 1, 1, '#f1cfae');
+    ppos.push([c, x, y]);
+  }
+  S.ppos = ppos;
+  // cloud shadows & birds
+  const cloudA = S.wxActive ? .2 : .1;
+  for (const cl of clouds) {
+    cl.x += cl.v * dt * (S.speed ? 1 : 0); if (cl.x - cl.r > W) { cl.x = -cl.r; cl.y = fx() * H; }
+    const g = ctx.createRadialGradient(cl.x, cl.y, 0, cl.x, cl.y, cl.r); g.addColorStop(0, `rgba(10,20,40,${cloudA * day})`); g.addColorStop(1, 'rgba(10,20,40,0)');
+    ctx.save(); ctx.translate(0, cl.y * .0); ctx.fillStyle = g; ctx.fillRect(cl.x - cl.r, cl.y - cl.r, cl.r * 2, cl.r * 2); ctx.restore();
+  }
+  if (day > .5 && !S.wxActive) for (const bd of birds) {
+    bd.x += bd.v * dt * (S.speed ? 1 : 0); bd.y += bd.dy * dt * (S.speed ? 1 : 0); if (bd.x > W + 10) { bd.x = -10; bd.y = 60 + fx() * 400; }
+    const f = Math.sin(now / 90 + bd.p) * 1.6;
+    ctx.strokeStyle = 'rgba(40,40,50,.7)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(bd.x - 3, bd.y - f); ctx.lineTo(bd.x, bd.y); ctx.lineTo(bd.x + 3, bd.y - f); ctx.stroke();
+  }
+  // day / night + weather tint
+  S.wxLevel += ((S.wxActive ? 1 : 0) - S.wxLevel) * Math.min(1, dt * 1.5);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.fillStyle = `rgb(${tint[0] | 0},${tint[1] | 0},${tint[2] | 0})`; ctx.fillRect(0, 0, W, H);
+  if (S.wxLevel > .01) { const k = S.wxLevel, c = S.wxType === 'snow' ? [225, 230, 240] : [160, 170, 190]; ctx.fillStyle = `rgb(${lerp(255, c[0], k) | 0},${lerp(255, c[1], k) | 0},${lerp(255, c[2], k) | 0})`; ctx.fillRect(0, 0, W, H); }
+  ctx.globalCompositeOperation = 'source-over';
+  // lights
+  if (lightA > 0.02) {
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = lightA * .55;
+    for (let i = 0; i < roadTiles.length; i++) { const t = roadTiles[i]; if (road[t] === 1 && hash2(t % GW, (t / GW) | 0, 5) < .16) ctx.drawImage(GLOW_COOL, (t % GW) * TS - 8, ((t / GW) | 0) * TS - 8, 24, 24); }
+    ctx.globalAlpha = lightA * .7;
+    for (const b of S.order) {
+      if (!b.done) continue;
+      const lit = b.type === 'park' ? false : (b.type === 'house' ? (b.inside > 0 && ((S.hour >= 17 && S.hour < 22 + (b.seed % 3)) || (S.hour >= 5 && S.hour < 8))) : b.inside > 0 && !(b.type === 'farm'));
+      if (lit) ctx.drawImage(GLOW, b.x * TS - 8, b.y * TS - 9, 24, 24);
+    }
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    for (const b of S.order) {   // bright windows
+      if (!b.done) continue;
+      const px = b.x * TS, py = b.y * TS, s = b.seed;
+      if (b.type === 'house') {
+        if (!(b.inside > 0 && ((S.hour >= 17 && S.hour < 22 + (s % 3)) || (S.hour >= 5 && S.hour < 8)))) continue;
+        ctx.globalAlpha = lightA;
+        if (b.level < 3) { R(px + 1.7, py + (b.level === 1 ? 4 : 4), 1.2, 1.2, '#ffd978'); R(px + 5.2, py + 4, 1.2, 1.2, '#ffd978'); }
+        else for (let r = 0; r < 3; r++) for (let q = 0; q < 2; q++) if (hash2(s, r * 2 + q, S.hour) < .55) R(px + 1.5 + q * 3, py + .2 + r * 2.4, 1.5, 1.3, '#ffd978');
+      } else if (b.inside > 0 && b.type !== 'farm' && b.type !== 'park') {
+        ctx.globalAlpha = lightA;
+        if (b.type === 'office') { for (let r = 0; r < 6 + b.level * 2; r += 2) { if (hash2(s, r, S.day) < .6) R(px + 1.8, py + 7 - (6 + b.level * 2.4) + 1.6 + r, 1.2, 1, '#ffe9a8'); if (hash2(s, r + 9, S.day) < .6) R(px + 3.6, py + 7 - (6 + b.level * 2.4) + 1.6 + r, 1.2, 1, '#ffe9a8'); } }
+        else { R(px + 1.2, py + 4.3, 1.5, 1.3, '#ffd978'); R(px + 5.3, py + 4.3, 1.5, 1.3, '#ffd978'); }
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  // rain / snow
+  if (S.wxLevel > .05) {
+    const n = (drops.length * S.wxLevel) | 0, snowy = S.wxType === 'snow', sp = S.speed ? 1 : 0;
+    ctx.strokeStyle = 'rgba(190,210,235,.55)'; ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const d = drops[i];
+      if (snowy) { d.y += 40 * d.v * dt * sp; d.x += Math.sin(now / 700 + d.p) * 12 * dt * sp; } else { d.y += 420 * d.v * dt * sp; d.x -= 60 * dt * sp; }
+      if (d.y > H) { d.y = -5; d.x = fx() * W; } if (d.x < 0) d.x += W;
+      if (snowy) ctx.fillRect(d.x, d.y, 1.6, 1.6); else { ctx.moveTo(d.x, d.y); ctx.lineTo(d.x - 1.2, d.y + 5); }
+    }
+    if (!snowy) ctx.stroke();
+  }
+  drawSelection(now);
+  drawHUD(now, hf);
+}
+
+/* ================================================================== HUD */
+const FONT = '12px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
+function txt(s, x, y, col, align, font) {
+  ctx.font = font || FONT; ctx.textAlign = align || 'left'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillText(s, x + 1, y + 1); ctx.fillStyle = col || '#fff'; ctx.fillText(s, x, y);
+}
+const BTN = []; for (let i = 0; i < 5; i++) BTN.push({ x: W - 5 * 28 - 6 + i * 28, y: 3, w: 25, h: 18, i });
+function panel(x, y, w, h) { ctx.fillStyle = 'rgba(18,24,38,.72)'; ctx.fillRect(x, y, w, h); ctx.strokeStyle = 'rgba(255,255,255,.12)'; ctx.lineWidth = 1; ctx.strokeRect(x + .5, y + .5, w - 1, h - 1); }
+function drawHUD(now, hf) {
+  ctx.fillStyle = 'rgba(18,24,38,.78)'; ctx.fillRect(0, 0, W, 24);
+  // sun/moon icon
+  const night = S.hour < 6 || S.hour >= 20;
+  ctx.fillStyle = night ? '#dfe6f5' : '#ffd24a'; ctx.beginPath(); ctx.arc(14, 12, 5, 0, 6.3); ctx.fill();
+  if (night) { ctx.fillStyle = 'rgb(24,30,46)'; ctx.beginPath(); ctx.arc(16.5, 10.5, 4.6, 0, 6.3); ctx.fill(); }
+  else { ctx.strokeStyle = '#ffd24a'; ctx.lineWidth = 1; ctx.beginPath(); for (let a = 0; a < 6.28; a += .785) { ctx.moveTo(14 + Math.cos(a) * 7, 12 + Math.sin(a) * 7); ctx.lineTo(14 + Math.cos(a) * 9, 12 + Math.sin(a) * 9); } ctx.stroke(); }
+  const wx = S.wxActive ? (S.wxType === 'snow' ? ' · snow' : ' · rain') : '';
+  txt(`Day ${S.day + 1} · ${DAYS[S.dow]} ${String(S.hour).padStart(2, '0')}:00 · ${SEASONS[S.season]}${wx}`, 28, 12, '#fff');
+  txt(`Pop ${S.pop}   Jobs ${S.employed}/${S.jobs}   Buildings ${B.length}   Funds ${Math.floor(S.treasury)}`, 300, 12, '#cfe3ff');
+  for (const b of BTN) {
+    const on = S.speed === b.i; ctx.fillStyle = on ? 'rgba(255,210,90,.9)' : 'rgba(255,255,255,.14)'; ctx.fillRect(b.x, b.y, b.w, b.h);
+    if (b.i === 0) { ctx.fillStyle = on ? '#222' : '#fff'; ctx.fillRect(b.x + 8, b.y + 5, 3, 8); ctx.fillRect(b.x + 14, b.y + 5, 3, 8); }
+    else { ctx.font = '11px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = on ? '#222' : '#fff'; ctx.fillText(SPEEDS[b.i] + 'x', b.x + b.w / 2, b.y + b.h / 2 + .5); }
+  }
+  // message log
+  const tn = performance.now(); let ly = H - 12;
+  for (let i = S.msgs.length - 1, k = 0; i >= 0 && k < 4; i--, k++) {
+    const m = S.msgs[i], age = (tn - m.t) / 1000; if (age > 16) break;
+    ctx.globalAlpha = clamp(1.4 - age / 16 * 1.4, 0, 1); txt(m.txt, 10, ly, '#fff'); ctx.globalAlpha = 1; ly -= 16;
+  }
+  // population graph
+  const gx = W - 168, gy = H - 62; panel(gx, gy, 160, 54);
+  txt('Population', gx + 6, gy + 9, '#9fb4d0', 'left', '10px system-ui,sans-serif');
+  const h = S.hist.concat([S.pop]), mx = Math.max(10, ...h);
+  ctx.strokeStyle = '#ffd24a'; ctx.lineWidth = 1.5; ctx.beginPath();
+  const n = Math.max(h.length, 2);
+  for (let i = 0; i < h.length; i++) { const x = gx + 6 + (i / (n - 1)) * 148, y = gy + 48 - (h[i] / mx) * 30; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+  ctx.stroke();
+  txt(String(S.pop), gx + 154, gy + 9, '#fff', 'right', 'bold 11px system-ui,sans-serif');
+  if (now < 14000) { ctx.globalAlpha = clamp((14000 - now) / 2500, 0, 1); txt('Click a citizen or building · Space pause · 1-4 speed · → step', W / 2, 40, '#fff', 'center'); ctx.globalAlpha = 1; }
+  if (S.sel) drawCard();
+}
+function selPos() {
+  const s = S.sel; if (!s) return null;
+  if (s.k === 'b') { const b = B[s.id]; return [b.x * TS + 4, b.y * TS + 4]; }
+  const c = C[s.id], p = walkPos(c); if (p) return [p[0] * TS, p[1] * TS];
+  if (c.at !== -1) { const b = B[c.at]; return [b.x * TS + 4, b.y * TS + 4]; }
+  return null;
+}
+function drawSelection(now) {
+  const p = selPos(); if (!p) return;
+  const pulse = 7 + Math.sin(now / 200) * 1.2;
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p[0], p[1], S.sel.k === 'b' ? 9 : pulse, 0, 6.3); ctx.stroke();
+  ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = .8; ctx.beginPath(); ctx.arc(p[0], p[1], (S.sel.k === 'b' ? 9 : pulse) + 1.2, 0, 6.3); ctx.stroke();
+}
+function drawCard() {
+  const s = S.sel, lines = []; let title = '';
+  if (s.k === 'c') {
+    const c = C[s.id], h = B[c.home], w = c.work >= 0 ? B[c.work] : null;
+    title = c.name + ' (' + c.age + ')';
+    lines.push(c.kind === 'kid' ? 'Student' : c.kind === 'senior' ? 'Retired' : (w ? 'Works at ' + BT[w.type].name + ' #' + w.id : 'Looking for work'));
+    if (c.kind === 'kid' && w) lines[0] = 'Attends School #' + w.id;
+    lines.push('Lives in ' + (h.level >= 3 ? 'Apartments' : 'House') + ' #' + h.id);
+    lines.push('Now: ' + c.act);
+  } else {
+    const b = B[s.id]; title = BT[b.type].name + ' #' + b.id + (b.level > 1 ? ' (level ' + b.level + ')' : '');
+    if (!b.done) lines.push('Under construction ' + Math.round(b.prog / b.need * 100) + '%');
+    else {
+      if (b.cap) lines.push('Residents: ' + b.res.length + ' / ' + b.cap);
+      if (b.jobs) lines.push('Workers: ' + b.workers.length + ' / ' + b.jobs);
+      if (b.type === 'school') lines.push('Students: ' + b.students.length);
+      lines.push('People inside now: ' + b.inside);
+    }
+  }
+  const w = 210, h = 22 + lines.length * 15; panel(8, 30, w, h);
+  txt(title, 16, 41, '#ffd24a', 'left', 'bold 12px system-ui,sans-serif');
+  lines.forEach((l, i) => txt(l, 16, 58 + i * 15, '#e8eef8', 'left', '11px system-ui,sans-serif'));
+}
+
+/* ============================================================= INTERACTION */
+function toCanvas(e) { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; }
+function setSpeed(i) { S.speed = i; }
+cv.addEventListener('click', e => {
+  cv.focus();
+  const [x, y] = toCanvas(e);
+  if (y < 24) { for (const b of BTN) if (x >= b.x && x <= b.x + b.w) setSpeed(b.i); return; }
+  let best = null, bd = 36;
+  for (const [c, px, py] of (S.ppos || [])) { const d = (px - x) ** 2 + (py - y) ** 2; if (d < bd) { bd = d; best = c; } }
+  if (best) { S.sel = { k: 'c', id: best.id }; return; }
+  const t = idx(clamp((x / TS) | 0, 0, GW - 1), clamp((y / TS) | 0, 0, GH - 1));
+  S.sel = bldAt[t] >= 0 ? { k: 'b', id: bldAt[t] } : null;
+});
+cv.addEventListener('mousemove', e => { const [x, y] = toCanvas(e); cv.style.cursor = (y < 24 && x > BTN[0].x) ? 'pointer' : 'default'; });
+cv.addEventListener('keydown', e => {
+  if (e.code === 'Space') { S.prevSpeed = S.speed || S.prevSpeed || 2; S.speed = S.speed ? 0 : S.prevSpeed; e.preventDefault(); }
+  else if (e.key >= '1' && e.key <= '4') S.speed = +e.key;
+  else if (e.key === 'ArrowRight' && S.speed === 0) { tick(); S.frac = 1; acc = 0; e.preventDefault(); }
+  else if (e.key === 'Escape') S.sel = null;
+});
+
+/* ================================================================ MAIN LOOP */
+let last = performance.now(), acc = 0;
+function frame(now) {
+  const dt = Math.min(100, now - last); last = now;
+  if (S.speed > 0) {
+    const ms = BASE_MS / SPEEDS[S.speed]; acc += dt; let n = 0;
+    while (acc >= ms && n < 12) { tick(); acc -= ms; n++; }
+    if (n === 12) acc = 0;
+    S.frac = acc / ms;
+  }
+  render(now);
+  requestAnimationFrame(frame);
+}
+window.__city = { S, B, C, tick, road, bldAt, trees, tWater, canBuild, roadTiles, terrain, render, initialSite: [S.cx, S.cy] };
+requestAnimationFrame(t => { last = t; lastNow = t; frame(t); });
+})();
+</script>
+</body>
+</html>

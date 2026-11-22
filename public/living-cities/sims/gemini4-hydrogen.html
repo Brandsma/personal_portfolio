@@ -1,0 +1,1863 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Willowbrook — A Cozy Living City</title>
+  <style>
+    :root {
+      --bg: #f6f1e7;
+      --panel: #fffaf0;
+      --border: #dfd3be;
+      --text: #3b332b;
+      --muted: #7a6e60;
+      --accent: #c96b43;
+      --accent-hover: #b35933;
+      --btn-bg: #efe6d5;
+      --btn-hover: #e5d8c0;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 16px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+    }
+
+    .city-widget {
+      width: 802px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: 0 8px 24px rgba(59, 51, 43, 0.08);
+      overflow: hidden;
+    }
+
+    .hud-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: #fbf6ec;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .title-group {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    .title-group h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .seed-badge {
+      font-size: 11px;
+      color: var(--muted);
+      background: var(--btn-bg);
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stats-group {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stat {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .stat-label {
+      color: var(--muted);
+    }
+
+    .stat-val {
+      font-weight: 600;
+    }
+
+    .canvas-wrap {
+      position: relative;
+      width: 800px;
+      height: 600px;
+      background: #2b4c5e;
+      user-select: none;
+    }
+
+    canvas {
+      display: block;
+      width: 800px;
+      height: 600px;
+      cursor: pointer;
+    }
+
+    .inspector {
+      position: absolute;
+      left: 12px;
+      bottom: 12px;
+      width: 265px;
+      background: rgba(255, 250, 240, 0.94);
+      backdrop-filter: blur(4px);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px 12px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+      font-size: 12px;
+      line-height: 1.45;
+      pointer-events: auto;
+      display: none;
+    }
+
+    .inspector.visible {
+      display: block;
+    }
+
+    .inspector-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 5px;
+    }
+
+    .inspector-title {
+      font-weight: 700;
+      font-size: 13px;
+      color: var(--text);
+    }
+
+    .inspector-close {
+      background: none;
+      border: none;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 15px;
+      line-height: 1;
+      padding: 0 2px;
+    }
+
+    .inspector-close:hover {
+      color: var(--text);
+    }
+
+    .inspector-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      color: var(--muted);
+    }
+
+    .inspector-row strong {
+      color: var(--text);
+      font-weight: 600;
+      text-align: right;
+    }
+
+    .hud-bottom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 14px;
+      border-top: 1px solid var(--border);
+      background: #fbf6ec;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    button.ctrl {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--btn-bg);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+
+    button.ctrl:hover {
+      background: var(--btn-hover);
+    }
+
+    button.ctrl.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    button.ctrl.active:hover {
+      background: var(--accent-hover);
+    }
+
+    .hint {
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="city-widget">
+    <div class="hud-top">
+      <div class="title-group">
+        <h1>Willowbrook</h1>
+        <span class="seed-badge">Seed 42</span>
+      </div>
+      <div class="stats-group">
+        <div class="stat"><span id="stat-phase">Morning</span></div>
+        <div class="stat"><span class="stat-label">Day</span> <span class="stat-val" id="stat-day">1</span></div>
+        <div class="stat"><span class="stat-label">Time</span> <span class="stat-val" id="stat-time">07:00</span></div>
+        <div class="stat"><span class="stat-label">Citizens</span> <span class="stat-val" id="stat-pop">0</span></div>
+        <div class="stat"><span class="stat-label">Buildings</span> <span class="stat-val" id="stat-bld">0</span></div>
+      </div>
+    </div>
+
+    <div class="canvas-wrap">
+      <canvas id="cityCanvas" width="800" height="600"></canvas>
+      <div id="inspector" class="inspector" aria-live="polite">
+        <div class="inspector-header">
+          <span class="inspector-title" id="ins-title">Inspector</span>
+          <button class="inspector-close" id="ins-close" title="Close">&times;</button>
+        </div>
+        <div id="ins-body"></div>
+      </div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="controls">
+        <button class="ctrl active" id="btn-play">Pause</button>
+        <button class="ctrl" id="btn-step">+1h Tick</button>
+        <button class="ctrl active" data-speed="1">1x</button>
+        <button class="ctrl" data-speed="2">2x</button>
+        <button class="ctrl" data-speed="4">4x</button>
+        <button class="ctrl" id="btn-reset">Reset</button>
+      </div>
+      <div class="hint">Click any citizen or building to inspect &middot; 1 tick = 1 sim hour</div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      // =========================================================
+      // 1. CONSTANTS & DETERMINISTIC SEEDED PRNG (SEED = 42)
+      // =========================================================
+      const SEED = 42;
+      const CANVAS_W = 800;
+      const CANVAS_H = 600;
+      const TILE_SIZE = 20;
+      const GRID_W = CANVAS_W / TILE_SIZE; // 40
+      const GRID_H = CANVAS_H / TILE_SIZE; // 30
+      const BASE_TICK_MS = 1400; // 1x speed: 1 sim hour = 1.4s
+
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      // Deterministic 2D Value/Gradient Noise
+      class SeededNoise {
+        constructor(seed) {
+          const rng = mulberry32(seed);
+          this.perm = new Uint8Array(512);
+          const p = new Uint8Array(256);
+          for (let i = 0; i < 256; i++) p[i] = i;
+          for (let i = 255; i > 0; i--) {
+            const j = Math.floor(rng() * (i + 1));
+            const tmp = p[i];
+            p[i] = p[j];
+            p[j] = tmp;
+          }
+          for (let i = 0; i < 512; i++) this.perm[i] = p[i & 255];
+        }
+
+        fade(t) {
+          return t * t * t * (t * (t * 6 - 15) + 10);
+        }
+
+        lerp(a, b, t) {
+          return a + t * (b - a);
+        }
+
+        grad(hash, x, y) {
+          const h = hash & 7;
+          const u = h < 4 ? x : y;
+          const v = h < 4 ? y : x;
+          return ((h & 1) ? -u : u) + ((h & 2) ? -2.0 * v : 2.0 * v);
+        }
+
+        noise2D(x, y) {
+          const X = Math.floor(x) & 255;
+          const Y = Math.floor(y) & 255;
+          const xf = x - Math.floor(x);
+          const yf = y - Math.floor(y);
+          const u = this.fade(xf);
+          const v = this.fade(yf);
+
+          const aa = this.perm[this.perm[X] + Y];
+          const ab = this.perm[this.perm[X] + Y + 1];
+          const ba = this.perm[this.perm[X + 1] + Y];
+          const bb = this.perm[this.perm[X + 1] + Y + 1];
+
+          const x1 = this.lerp(this.grad(aa, xf, yf), this.grad(ba, xf - 1, yf), u);
+          const x2 = this.lerp(this.grad(ab, xf, yf - 1), this.grad(bb, xf - 1, yf - 1), u);
+          return this.lerp(x1, x2, v) * 0.45 + 0.5;
+        }
+
+        fbm(x, y, octaves = 4, lacunarity = 2.0, gain = 0.5) {
+          let sum = 0;
+          let amp = 1;
+          let freq = 1;
+          let norm = 0;
+          for (let i = 0; i < octaves; i++) {
+            sum += amp * this.noise2D(x * freq, y * freq);
+            norm += amp;
+            amp *= gain;
+            freq *= lacunarity;
+          }
+          return sum / norm;
+        }
+      }
+
+      // =========================================================
+      // 2. DATA DEFINITIONS
+      // =========================================================
+      const TERRAIN = {
+        DEEP_WATER: 0,
+        WATER: 1,
+        SAND: 2,
+        GRASS: 3,
+        FOREST: 4,
+        HILL: 5,
+        MOUNTAIN: 6
+      };
+
+      const ROAD = {
+        NONE: 0,
+        DIRT: 1,
+        COBBLE: 2,
+        BRIDGE: 3
+      };
+
+      const BLD_TYPES = {
+        PLAZA: {
+          id: "plaza",
+          name: "Town Plaza",
+          category: "civic",
+          housing: 0,
+          jobs: 0,
+          smoke: false,
+          roof: "#c9beae"
+        },
+        COTTAGE: {
+          id: "cottage",
+          name: "Cozy Cottage",
+          category: "home",
+          housing: 2,
+          jobs: 0,
+          smoke: true,
+          roof: "#c26347"
+        },
+        TOWNHOUSE: {
+          id: "townhouse",
+          name: "Timber Townhouse",
+          category: "home",
+          housing: 4,
+          jobs: 0,
+          smoke: true,
+          roof: "#587082"
+        },
+        BAKERY: {
+          id: "bakery",
+          name: "Corner Bakery",
+          category: "shop",
+          housing: 0,
+          jobs: 2,
+          smoke: true,
+          roof: "#d18447"
+        },
+        CAFE: {
+          id: "cafe",
+          name: "Garden Cafe",
+          category: "shop",
+          housing: 0,
+          jobs: 2,
+          smoke: false,
+          roof: "#5a8f69"
+        },
+        WORKSHOP: {
+          id: "workshop",
+          name: "Craft Workshop",
+          category: "work",
+          housing: 0,
+          jobs: 3,
+          smoke: true,
+          roof: "#825d49"
+        },
+        BOOKSHOP: {
+          id: "bookshop",
+          name: "Willow Bookshop",
+          category: "shop",
+          housing: 0,
+          jobs: 2,
+          smoke: false,
+          roof: "#6e5c7a"
+        },
+        MILL: {
+          id: "mill",
+          name: "Riverside Mill",
+          category: "work",
+          housing: 0,
+          jobs: 3,
+          smoke: false,
+          roof: "#9e5340"
+        },
+        PARK: {
+          id: "park",
+          name: "Lantern Park",
+          category: "park",
+          housing: 0,
+          jobs: 0,
+          smoke: false,
+          roof: "#639e62"
+        }
+      };
+
+      const FIRST_NAMES = [
+        "Alden", "Bram", "Clara", "Dahlia", "Elias", "Fern", "Gideon", "Hazel",
+        "Iris", "Julian", "Klara", "Leo", "Maren", "Nora", "Otis", "Pippa",
+        "Quentin", "Rowan", "Sylvie", "Theo", "Una", "Victor", "Wren", "Zora"
+      ];
+      const LAST_NAMES = [
+        "Ashford", "Brook", "Clover", "finch", "Green", "Hollow", "Lark", "Meadows",
+        "Oakley", "Pond", "Reed", "Stone", "Thatcher", "Vale", "Willow", "Wood"
+      ].map((s) => s[0].toUpperCase() + s.slice(1));
+
+      const COAT_COLORS = [
+        "#c95b49", "#4f7c9e", "#608f62", "#d19341", "#856294",
+        "#4d8c8a", "#b86b77", "#6f7754", "#c47451", "#546b8c"
+      ];
+      const HAIR_COLORS = ["#3a281d", "#6e472b", "#b88446", "#232024", "#8a422b", "#cfc7bc"];
+
+      const JOBS_BY_BLD = {
+        bakery: ["Baker", "Pastry Chef"],
+        cafe: ["Barista", "Tea Brewer"],
+        workshop: ["Carpenter", "Potter", "Weaver"],
+        bookshop: ["Bookseller", "Archivist"],
+        mill: ["Miller", "Woodturner"]
+      };
+
+      const DIRS = [
+        { dx: 1, dy: 0 },
+        { dx: -1, dy: 0 },
+        { dx: 0, dy: 1 },
+        { dx: 0, dy: -1 }
+      ];
+
+      // =========================================================
+      // 3. SIMULATION STATE & LOGIC
+      // =========================================================
+      class CitySim {
+        constructor(seed) {
+          this.seed = seed;
+          this.rng = mulberry32(seed);
+          this.elevNoise = new SeededNoise(seed + 101);
+          this.moistNoise = new SeededNoise(seed + 202);
+          this.detailNoise = new SeededNoise(seed + 303);
+
+          this.tick = 7; // Start at Day 1, 07:00 (bright cozy morning)
+          this.tiles = [];
+          this.buildings = [];
+          this.citizens = [];
+          this.nextBldId = 1;
+          this.nextCitId = 1;
+
+          // Visual dirty flags
+          this.terrainDirty = true;
+          this.worldDirty = true;
+
+          // Particles (visual-only, deterministic-friendly)
+          this.smokeParticles = [];
+          this.fireflies = [];
+
+          this.generateTerrain();
+          this.seedInitialTown();
+          this.initFireflies();
+          this.evaluateAllSchedules(true);
+        }
+
+        rand() {
+          return this.rng();
+        }
+
+        randInt(min, max) {
+          return Math.floor(this.rng() * (max - min + 1)) + min;
+        }
+
+        pick(arr) {
+          return arr[Math.floor(this.rng() * arr.length)];
+        }
+
+        inBounds(x, y) {
+          return x >= 0 && x < GRID_W && y >= 0 && y < GRID_H;
+        }
+
+        getTile(x, y) {
+          if (!this.inBounds(x, y)) return null;
+          return this.tiles[y * GRID_W + x];
+        }
+
+        generateTerrain() {
+          this.tiles = new Array(GRID_W * GRID_H);
+
+          // River centerline curving gently from top-right/east to bottom-left/south
+          const riverPhase = this.rand() * Math.PI * 2;
+          for (let y = 0; y < GRID_H; y++) {
+            const t = y / GRID_H;
+            const riverX = GRID_W * 0.62 + Math.sin(t * Math.PI * 2.1 + riverPhase) * 4.5 + (this.elevNoise.noise2D(0.2, t * 3) - 0.5) * 3.0;
+
+            for (let x = 0; x < GRID_W; x++) {
+              const e = this.elevNoise.fbm(x * 0.085, y * 0.085, 4);
+              const m = this.moistNoise.fbm(x * 0.09 + 10, y * 0.09 + 10, 3);
+              const d = this.detailNoise.noise2D(x * 0.35, y * 0.35);
+
+              // Edge falloff slightly raises hills on far corners, keeps center valley open
+              const cx = (x - GRID_W * 0.42) / (GRID_W * 0.5);
+              const cy = (y - GRID_H * 0.5) / (GRID_H * 0.5);
+              const edgeDist = Math.sqrt(cx * cx + cy * cy);
+
+              let height = e * 0.72 + edgeDist * 0.24;
+
+              // Carve scenic river channel
+              const distToRiver = Math.abs(x - riverX);
+              const riverWidth = 1.55 + (d - 0.5) * 0.5;
+
+              let terrain = TERRAIN.GRASS;
+              if (distToRiver < riverWidth * 0.55) {
+                terrain = TERRAIN.DEEP_WATER;
+              } else if (distToRiver < riverWidth) {
+                terrain = TERRAIN.WATER;
+              } else if (distToRiver < riverWidth + 0.95 && height < 0.62) {
+                terrain = TERRAIN.SAND;
+              } else if (height > 0.73) {
+                terrain = TERRAIN.MOUNTAIN;
+              } else if (height > 0.61) {
+                terrain = TERRAIN.HILL;
+              } else if (m > 0.54 && d > 0.42 && edgeDist > 0.32) {
+                terrain = TERRAIN.FOREST;
+              } else {
+                terrain = TERRAIN.GRASS;
+              }
+
+              this.tiles[y * GRID_W + x] = {
+                x,
+                y,
+                terrain,
+                road: ROAD.NONE,
+                building: null,
+                lamp: false,
+                treeSeed: this.rand(),
+                grassShade: d
+              };
+            }
+          }
+        }
+
+        isWater(t) {
+          return t.terrain === TERRAIN.WATER || t.terrain === TERRAIN.DEEP_WATER;
+        }
+
+        isBuildable(t) {
+          if (!t) return false;
+          if (t.building || t.road !== ROAD.NONE) return false;
+          return (
+            t.terrain === TERRAIN.GRASS ||
+            t.terrain === TERRAIN.SAND ||
+            t.terrain === TERRAIN.FOREST
+          );
+        }
+
+        isWalkable(t) {
+          if (!t) return false;
+          if (t.road !== ROAD.NONE) return true;
+          if (t.building) return true;
+          return false;
+        }
+
+        seedInitialTown() {
+          // Find flat grass spot near the west bank of the river
+          let bestX = 16;
+          let bestY = 14;
+          let bestScore = -1e9;
+
+          for (let y = 6; y < GRID_H - 6; y++) {
+            for (let x = 8; x < GRID_W - 10; x++) {
+              const t = this.getTile(x, y);
+              if (t.terrain !== TERRAIN.GRASS) continue;
+
+              let flatCount = 0;
+              let nearRiver = 0;
+              for (let dy = -3; dy <= 3; dy++) {
+                for (let dx = -3; dx <= 3; dx++) {
+                  const nt = this.getTile(x + dx, y + dy);
+                  if (!nt) continue;
+                  if (nt.terrain === TERRAIN.GRASS || nt.terrain === TERRAIN.SAND) flatCount++;
+                  if (nt.terrain === TERRAIN.WATER && Math.abs(dx) + Math.abs(dy) <= 5) nearRiver++;
+                }
+              }
+              const centerBias = -Math.hypot(x - GRID_W * 0.44, y - GRID_H * 0.5) * 0.6;
+              const score = flatCount + nearRiver * 1.4 + centerBias;
+              if (score > bestScore) {
+                bestScore = score;
+                bestX = x;
+                bestY = y;
+              }
+            }
+          }
+
+          // Place Town Plaza at center
+          this.placeBuilding(bestX, bestY, BLD_TYPES.PLAZA);
+
+          // Initial crossroads around the plaza
+          const roadCoords = [
+            [bestX - 1, bestY], [bestX - 2, bestY], [bestX - 3, bestY],
+            [bestX + 1, bestY], [bestX + 2, bestY],
+            [bestX, bestY - 1], [bestX, bestY - 2],
+            [bestX, bestY + 1], [bestX, bestY + 2]
+          ];
+          for (const [rx, ry] of roadCoords) {
+            const rt = this.getTile(rx, ry);
+            if (rt && !this.isWater(rt) && rt.terrain !== TERRAIN.MOUNTAIN) {
+              this.placeRoad(rx, ry, ROAD.COBBLE);
+            }
+          }
+
+          // Place 4 initial cottages, 1 bakery, 1 workshop
+          const initialPlans = [
+            { dx: -1, dy: -1, type: BLD_TYPES.COTTAGE },
+            { dx: 1, dy: -1, type: BLD_TYPES.COTTAGE },
+            { dx: -2, dy: 1, type: BLD_TYPES.COTTAGE },
+            { dx: 1, dy: 1, type: BLD_TYPES.BAKERY },
+            { dx: -3, dy: -1, type: BLD_TYPES.WORKSHOP },
+            { dx: 2, dy: -1, type: BLD_TYPES.COTTAGE }
+          ];
+
+          for (const p of initialPlans) {
+            const tx = bestX + p.dx;
+            const ty = bestY + p.dy;
+            const t = this.getTile(tx, ty);
+            if (this.isBuildable(t)) {
+              this.placeBuilding(tx, ty, p.type);
+            }
+          }
+
+          // Spawn initial citizens
+          for (let i = 0; i < 6; i++) {
+            this.trySpawnCitizen();
+          }
+        }
+
+        placeRoad(x, y, roadType) {
+          const t = this.getTile(x, y);
+          if (!t) return false;
+          if (t.building) return false;
+          if (t.terrain === TERRAIN.FOREST) {
+            t.terrain = TERRAIN.GRASS;
+            this.terrainDirty = true;
+          }
+          t.road = roadType;
+          // Add streetlamp at occasional intersections/roads
+          if (roadType === ROAD.COBBLE && (x + y) % 3 === 0) {
+            t.lamp = true;
+          }
+          this.worldDirty = true;
+          return true;
+        }
+
+        placeBuilding(x, y, type) {
+          const t = this.getTile(x, y);
+          if (!t || t.building) return null;
+          if (t.terrain === TERRAIN.FOREST) {
+            t.terrain = TERRAIN.GRASS;
+            this.terrainDirty = true;
+          }
+          t.road = ROAD.NONE;
+          const bld = {
+            id: this.nextBldId++,
+            x,
+            y,
+            type,
+            roofColor: type.roof,
+            wallColor: this.pick(["#f4ead5", "#efe0c4", "#f7f1e3", "#ead7b7"]),
+            variant: this.randInt(0, 2),
+            builtTick: this.tick,
+            residents: [],
+            workers: []
+          };
+          t.building = bld;
+          this.buildings.push(bld);
+          this.worldDirty = true;
+          return bld;
+        }
+
+        hasAdjacentRoad(x, y) {
+          for (const d of DIRS) {
+            const nt = this.getTile(x + d.dx, y + d.dy);
+            if (nt && nt.road !== ROAD.NONE) return true;
+          }
+          return false;
+        }
+
+        hasAdjacentWater(x, y) {
+          for (const d of DIRS) {
+            const nt = this.getTile(x + d.dx, y + d.dy);
+            if (nt && this.isWater(nt)) return true;
+          }
+          return false;
+        }
+
+        countAdjacentBuildings(x, y) {
+          let c = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              const nt = this.getTile(x + dx, y + dy);
+              if (nt && nt.building) c++;
+            }
+          }
+          return c;
+        }
+
+        trySpawnCitizen() {
+          const homes = this.buildings.filter(
+            (b) => b.type.housing > b.residents.length
+          );
+          const workplaces = this.buildings.filter(
+            (b) => b.type.jobs > b.workers.length
+          );
+          if (homes.length === 0 || workplaces.length === 0) return false;
+
+          const home = this.pick(homes);
+          const work = this.pick(workplaces);
+          const jobPool = JOBS_BY_BLD[work.type.id] || ["Artisan"];
+
+          const citizen = {
+            id: this.nextCitId++,
+            name: `${this.pick(FIRST_NAMES)} ${this.pick(LAST_NAMES)}`,
+            job: this.pick(jobPool),
+            home,
+            work,
+            coatColor: this.pick(COAT_COLORS),
+            hairColor: this.pick(HAIR_COLORS),
+            // Schedule variation: early baker vs standard vs evening stroller
+            earlyBird: work.type.id === "bakery" || this.rand() < 0.2,
+            nightOwl: this.rand() < 0.25,
+            sideOffsetX: (this.rand() - 0.5) * 5,
+            sideOffsetY: (this.rand() - 0.5) * 5,
+            // Current tile & hourly path
+            x: home.x,
+            y: home.y,
+            prevX: home.x,
+            prevY: home.y,
+            targetBld: home,
+            activity: "Resting at home",
+            path: [],
+            stepStartX: home.x,
+            stepStartY: home.y,
+            stepEndX: home.x,
+            stepEndY: home.y
+          };
+
+          home.residents.push(citizen);
+          work.workers.push(citizen);
+          this.citizens.push(citizen);
+          return true;
+        }
+
+        // BFS shortest path over roads & buildings
+        findPath(sx, sy, gx, gy) {
+          if (sx === gx && sy === gy) return [];
+          const total = GRID_W * GRID_H;
+          const prev = new Int16Array(total).fill(-1);
+          const visited = new Uint8Array(total);
+          const queue = [sy * GRID_W + sx];
+          visited[sy * GRID_W + sx] = 1;
+
+          const goalIdx = gy * GRID_W + gx;
+          let found = false;
+
+          for (let head = 0; head < queue.length; head++) {
+            const curr = queue[head];
+            if (curr === goalIdx) {
+              found = true;
+              break;
+            }
+            const cx = curr % GRID_W;
+            const cy = (curr / GRID_W) | 0;
+
+            for (const d of DIRS) {
+              const nx = cx + d.dx;
+              const ny = cy + d.dy;
+              if (!this.inBounds(nx, ny)) continue;
+              const nIdx = ny * GRID_W + nx;
+              if (visited[nIdx]) continue;
+              const nt = this.tiles[nIdx];
+              // Allow stepping on roads, plazas, parks, or the goal building
+              const canStep =
+                nt.road !== ROAD.NONE ||
+                (nt.building && (nt.building.type.id === "plaza" || nt.building.type.id === "park")) ||
+                nIdx === goalIdx;
+              if (!canStep) continue;
+              visited[nIdx] = 1;
+              prev[nIdx] = curr;
+              queue.push(nIdx);
+            }
+          }
+
+          if (!found) return null;
+
+          const path = [];
+          let curr = goalIdx;
+          while (curr !== -1 && curr !== sy * GRID_W + sx) {
+            path.push({ x: curr % GRID_W, y: (curr / GRID_W) | 0 });
+            curr = prev[curr];
+          }
+          path.reverse();
+          return path;
+        }
+
+        getTargetForHour(cit, hour) {
+          const shops = this.buildings.filter((b) => b.type.category === "shop");
+          const thirdPlaces = this.buildings.filter(
+            (b) => b.type.category === "park" || b.type.category === "civic" || b.type.id === "cafe"
+          );
+
+          const wake = cit.earlyBird ? 5 : 7;
+          const workStart = cit.earlyBird ? 6 : 8;
+          const lunch = 12;
+          const workEnd = cit.earlyBird ? 15 : 17;
+          const homeTime = cit.nightOwl ? 22 : 20;
+
+          if (hour < wake || hour >= homeTime) {
+            return { bld: cit.home, activity: hour >= homeTime ? "Sleeping at home" : "Waking up" };
+          }
+          if (hour >= workStart && hour < lunch) {
+            return { bld: cit.work, activity: `Working (${cit.job})` };
+          }
+          if (hour === lunch) {
+            if (shops.length > 0 && (cit.id + hour) % 2 === 0) {
+              const shop = shops[(cit.id + Math.floor(this.tick / 24)) % shops.length];
+              return { bld: shop, activity: `Lunch at ${shop.type.name}` };
+            }
+            if (thirdPlaces.length > 0) {
+              const tp = thirdPlaces[cit.id % thirdPlaces.length];
+              return { bld: tp, activity: `Midday break at ${tp.type.name}` };
+            }
+            return { bld: cit.home, activity: "Lunch at home" };
+          }
+          if (hour > lunch && hour < workEnd) {
+            return { bld: cit.work, activity: `Working (${cit.job})` };
+          }
+          // Evening leisure
+          if (thirdPlaces.length > 0 && (cit.id % 3 !== 0 || cit.nightOwl)) {
+            const tp = thirdPlaces[(cit.id + Math.floor(this.tick / 24)) % thirdPlaces.length];
+            return { bld: tp, activity: `Evening stroll at ${tp.type.name}` };
+          }
+          return { bld: cit.home, activity: "Relaxing at home" };
+        }
+
+        evaluateAllSchedules(snapImmediately = false) {
+          const hour = this.tick % 24;
+          for (const cit of this.citizens) {
+            // Finalize previous hour's step
+            cit.x = cit.stepEndX;
+            cit.y = cit.stepEndY;
+            cit.stepStartX = cit.x;
+            cit.stepStartY = cit.y;
+
+            const { bld, activity } = this.getTargetForHour(cit, hour);
+            cit.activity = activity;
+
+            if (cit.targetBld !== bld) {
+              cit.targetBld = bld;
+              const p = this.findPath(cit.x, cit.y, bld.x, bld.y);
+              cit.path = p || [];
+            }
+
+            if (snapImmediately) {
+              cit.x = bld.x;
+              cit.y = bld.y;
+              cit.stepStartX = bld.x;
+              cit.stepStartY = bld.y;
+              cit.stepEndX = bld.x;
+              cit.stepEndY = bld.y;
+              cit.path = [];
+              continue;
+            }
+
+            if (cit.path.length > 0) {
+              // Citizens walk up to 4 tiles per simulated hour
+              const steps = Math.min(4, cit.path.length);
+              const nextTile = cit.path[steps - 1];
+              cit.path.splice(0, steps);
+              cit.stepEndX = nextTile.x;
+              cit.stepEndY = nextTile.y;
+            } else {
+              cit.stepEndX = cit.x;
+              cit.stepEndY = cit.y;
+            }
+          }
+        }
+
+        // =========================================================
+        // 4. ORGANIC CITY GROWTH RULES
+        // =========================================================
+        stepGrowth() {
+          // Grow every 3 sim hours during daytime/evening
+          const hour = this.tick % 24;
+          if (hour < 6 || hour > 21) return;
+          if (this.tick % 3 !== 0) return;
+
+          const totalHousing = this.buildings.reduce((s, b) => s + b.type.housing, 0);
+          const totalJobs = this.buildings.reduce((s, b) => s + b.type.jobs, 0);
+          const pop = this.citizens.length;
+
+          // 1. Spawn a citizen if housing & jobs are available
+          if (pop < totalHousing && pop < totalJobs) {
+            this.trySpawnCitizen();
+          }
+
+          // 2. Cap total buildings for a cozy balanced valley
+          if (this.buildings.length >= 95) return;
+
+          // 3. Upgrade a mature cottage to a 2-story Timber Townhouse
+          if (pop > 10 && this.rand() < 0.22) {
+            const matureCottages = this.buildings.filter(
+              (b) =>
+                b.type.id === "cottage" &&
+                this.tick - b.builtTick > 36 &&
+                this.countAdjacentBuildings(b.x, b.y) >= 3
+            );
+            if (matureCottages.length > 0) {
+              const target = this.pick(matureCottages);
+              target.type = BLD_TYPES.TOWNHOUSE;
+              target.roofColor = BLD_TYPES.TOWNHOUSE.roof;
+              this.worldDirty = true;
+              return;
+            }
+          }
+
+          // 4. Upgrade dirt roads to cobblestone if bordered by buildings
+          if (this.rand() < 0.3) {
+            const dirtRoads = [];
+            for (const t of this.tiles) {
+              if (t.road === ROAD.DIRT && this.countAdjacentBuildings(t.x, t.y) >= 2) {
+                dirtRoads.push(t);
+              }
+            }
+            if (dirtRoads.length > 0) {
+              const rt = this.pick(dirtRoads);
+              rt.road = ROAD.COBBLE;
+              if ((rt.x + rt.y) % 3 === 0) rt.lamp = true;
+              this.worldDirty = true;
+            }
+          }
+
+          // 5. Decide what kind of lot to develop next
+          let desiredType = BLD_TYPES.COTTAGE;
+          const shopCount = this.buildings.filter((b) => b.type.category === "shop").length;
+          const parkCount = this.buildings.filter((b) => b.type.category === "park").length;
+
+          if (totalHousing <= pop + 1) {
+            desiredType = BLD_TYPES.COTTAGE;
+          } else if (totalJobs <= pop + 1) {
+            const r = this.rand();
+            if (r < 0.35) desiredType = BLD_TYPES.WORKSHOP;
+            else if (r < 0.6) desiredType = BLD_TYPES.BAKERY;
+            else if (r < 0.8) desiredType = BLD_TYPES.CAFE;
+            else desiredType = BLD_TYPES.BOOKSHOP;
+          } else if (this.buildings.length > (parkCount + 1) * 7) {
+            desiredType = BLD_TYPES.PARK;
+          } else if (shopCount < Math.floor(this.buildings.length / 4)) {
+            desiredType = this.pick([BLD_TYPES.CAFE, BLD_TYPES.BOOKSHOP, BLD_TYPES.BAKERY]);
+          } else {
+            desiredType = BLD_TYPES.COTTAGE;
+          }
+
+          // Find candidate buildable tiles adjacent to existing roads
+          const candidates = [];
+          for (const t of this.tiles) {
+            if (!this.isBuildable(t)) continue;
+            if (!this.hasAdjacentRoad(t.x, t.y)) continue;
+            // Keep edge margin
+            if (t.x < 2 || t.x >= GRID_W - 2 || t.y < 2 || t.y >= GRID_H - 2) continue;
+
+            let score = this.rand() * 1.5;
+            if (t.terrain === TERRAIN.GRASS) score += 2;
+            if (this.hasAdjacentWater(t.x, t.y)) score += 1.6;
+            const adjBlds = this.countAdjacentBuildings(t.x, t.y);
+            score += adjBlds * 0.4;
+            candidates.push({ tile: t, score });
+          }
+
+          // Extend roads periodically as the town grows so neighborhoods spread organically
+          if (candidates.length === 0 || (this.buildings.length >= 10 && this.rand() < 0.35)) {
+            this.extendRoad();
+            if (candidates.length === 0) return;
+          }
+
+          if (candidates.length > 0) {
+            candidates.sort((a, b) => b.score - a.score);
+            const chosen = candidates[Math.min(candidates.length - 1, this.randInt(0, Math.min(2, candidates.length - 1)))].tile;
+
+            // Riverside Mill if adjacent to water and we wanted a workshop
+            if (
+              (desiredType === BLD_TYPES.WORKSHOP || desiredType === BLD_TYPES.COTTAGE) &&
+              this.hasAdjacentWater(chosen.x, chosen.y) &&
+              this.rand() < 0.45
+            ) {
+              desiredType = BLD_TYPES.MILL;
+            }
+            this.placeBuilding(chosen.x, chosen.y, desiredType);
+            this.trySpawnCitizen();
+            return;
+          }
+
+          // 6. Otherwise extend a road organically (including bridging narrow rivers!)
+          this.extendRoad();
+        }
+
+        extendRoad() {
+          const roadTiles = this.tiles.filter((t) => t.road !== ROAD.NONE);
+          if (roadTiles.length === 0) return;
+
+          // Prefer road ends (1 neighbor) or intersections to branch out
+          const candidates = [];
+          for (const rt of roadTiles) {
+            let roadNeighbors = 0;
+            for (const d of DIRS) {
+              const nt = this.getTile(rt.x + d.dx, rt.y + d.dy);
+              if (nt && nt.road !== ROAD.NONE) roadNeighbors++;
+            }
+            for (const d of DIRS) {
+              const nx = rt.x + d.dx;
+              const ny = rt.y + d.dy;
+              if (nx < 2 || nx >= GRID_W - 2 || ny < 2 || ny >= GRID_H - 2) continue;
+              const nt = this.getTile(nx, ny);
+              if (!nt || nt.building || nt.road !== ROAD.NONE) continue;
+              if (nt.terrain === TERRAIN.MOUNTAIN || nt.terrain === TERRAIN.HILL) continue;
+
+              // Bridge check: only bridge if we can reach land across 1-3 water tiles
+              if (this.isWater(nt)) {
+                let bx = nx;
+                let by = ny;
+                let bridgeLen = 0;
+                let canCross = false;
+                while (bridgeLen < 4) {
+                  const bt = this.getTile(bx, by);
+                  if (!bt) break;
+                  if (this.isWater(bt)) {
+                    bridgeLen++;
+                    bx += d.dx;
+                    by += d.dy;
+                  } else if (bt.terrain !== TERRAIN.MOUNTAIN && bt.terrain !== TERRAIN.HILL) {
+                    canCross = true;
+                    break;
+                  } else {
+                    break;
+                  }
+                }
+                if (canCross && bridgeLen > 0) {
+                  candidates.push({
+                    x: nx,
+                    y: ny,
+                    dx: d.dx,
+                    dy: d.dy,
+                    isBridge: true,
+                    bridgeLen,
+                    score: 3.5 + this.rand()
+                  });
+                }
+                continue;
+              }
+
+              // Avoid 2x2 thick road blobs
+              let parallelRoads = 0;
+              const perp1 = this.getTile(nx + d.dy, ny + d.dx);
+              const perp2 = this.getTile(nx - d.dy, ny - d.dx);
+              if (perp1 && perp1.road !== ROAD.NONE) parallelRoads++;
+              if (perp2 && perp2.road !== ROAD.NONE) parallelRoads++;
+              if (parallelRoads > 0) continue;
+
+              const score = (roadNeighbors === 1 ? 2.5 : 1.0) + this.rand() * 1.8;
+              candidates.push({ x: nx, y: ny, dx: d.dx, dy: d.dy, isBridge: false, score });
+            }
+          }
+
+          if (candidates.length === 0) return;
+          candidates.sort((a, b) => b.score - a.score);
+          const pick = candidates[0];
+
+          if (pick.isBridge) {
+            for (let i = 0; i < pick.bridgeLen; i++) {
+              this.placeRoad(pick.x + pick.dx * i, pick.y + pick.dy * i, ROAD.BRIDGE);
+            }
+            const landX = pick.x + pick.dx * pick.bridgeLen;
+            const landY = pick.y + pick.dy * pick.bridgeLen;
+            const landTile = this.getTile(landX, landY);
+            if (landTile && !landTile.building && landTile.road === ROAD.NONE) {
+              this.placeRoad(landX, landY, ROAD.DIRT);
+            }
+          } else {
+            // Extend 1 to 2 tiles
+            this.placeRoad(pick.x, pick.y, ROAD.DIRT);
+            const nx2 = pick.x + pick.dx;
+            const ny2 = pick.y + pick.dy;
+            const t2 = this.getTile(nx2, ny2);
+            if (t2 && this.isBuildable(t2) && nx2 > 2 && nx2 < GRID_W - 2 && ny2 > 2 && ny2 < GRID_H - 2) {
+              this.placeRoad(nx2, ny2, ROAD.DIRT);
+            }
+          }
+        }
+
+        initFireflies() {
+          this.fireflies = [];
+          for (let i = 0; i < 24; i++) {
+            this.fireflies.push({
+              x: this.rand() * CANVAS_W,
+              y: this.rand() * CANVAS_H,
+              phase: this.rand() * Math.PI * 2,
+              speed: 0.4 + this.rand() * 0.7
+            });
+          }
+        }
+
+        // Fixed-step simulation tick: 1 tick = 1 sim hour
+        stepTick() {
+          this.tick++;
+          this.stepGrowth();
+          this.evaluateAllSchedules(false);
+        }
+      }
+
+      // =========================================================
+      // 5. RENDERING ENGINE (60FPS OFF-SCREEN LAYERED CANVAS)
+      // =========================================================
+      const mainCanvas = document.getElementById("cityCanvas");
+      const ctx = mainCanvas.getContext("2d");
+
+      const terrainCanvas = document.createElement("canvas");
+      terrainCanvas.width = CANVAS_W;
+      terrainCanvas.height = CANVAS_H;
+      const tCtx = terrainCanvas.getContext("2d");
+
+      const worldCanvas = document.createElement("canvas");
+      worldCanvas.width = CANVAS_W;
+      worldCanvas.height = CANVAS_H;
+      const wCtx = worldCanvas.getContext("2d");
+
+      const lightCanvas = document.createElement("canvas");
+      lightCanvas.width = CANVAS_W;
+      lightCanvas.height = CANVAS_H;
+      const lCtx = lightCanvas.getContext("2d");
+
+      function renderTerrainLayer(sim) {
+        tCtx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+        for (const tile of sim.tiles) {
+          const px = tile.x * TILE_SIZE;
+          const py = tile.y * TILE_SIZE;
+
+          switch (tile.terrain) {
+            case TERRAIN.DEEP_WATER:
+              tCtx.fillStyle = "#397699";
+              tCtx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+              break;
+            case TERRAIN.WATER:
+              tCtx.fillStyle = "#5295b2";
+              tCtx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+              break;
+            case TERRAIN.SAND:
+              tCtx.fillStyle = "#e3cf9f";
+              tCtx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+              break;
+            case TERRAIN.GRASS: {
+              const g = Math.floor(tile.grassShade * 18);
+              tCtx.fillStyle = `rgb(${120 + g}, ${175 + g}, ${112 + Math.floor(g * 0.5)})`;
+              tCtx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+              break;
+            }
+            case TERRAIN.FOREST: {
+              tCtx.fillStyle = "#6ca668";
+              tCtx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+              drawTree(tCtx, px + 10, py + 11, tile.treeSeed);
+              break;
+            }
+            case TERRAIN.HILL: {
+              tCtx.fillStyle = "#91b071";
+              tCtx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+              tCtx.fillStyle = "#7d9b5f";
+              tCtx.beginPath();
+              tCtx.arc(px + 10, py + 13, 8, Math.PI, 0);
+              tCtx.fill();
+              break;
+            }
+            case TERRAIN.MOUNTAIN: {
+              tCtx.fillStyle = "#7c8578";
+              tCtx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+              tCtx.fillStyle = "#6c736b";
+              tCtx.beginPath();
+              tCtx.moveTo(px + 1, py + 19);
+              tCtx.lineTo(px + 10, py + 3);
+              tCtx.lineTo(px + 19, py + 19);
+              tCtx.closePath();
+              tCtx.fill();
+              tCtx.fillStyle = "#ebe9e1";
+              tCtx.beginPath();
+              tCtx.moveTo(px + 10, py + 3);
+              tCtx.lineTo(px + 6.5, py + 9);
+              tCtx.lineTo(px + 13.5, py + 9);
+              tCtx.closePath();
+              tCtx.fill();
+              break;
+            }
+          }
+        }
+        sim.terrainDirty = false;
+      }
+
+      function drawTree(c, cx, cy, seed) {
+        // Soft shadow
+        c.fillStyle = "rgba(35, 58, 32, 0.22)";
+        c.beginPath();
+        c.ellipse(cx + 2, cy + 5, 6, 3, 0, 0, Math.PI * 2);
+        c.fill();
+
+        // Trunk
+        c.fillStyle = "#6b4c35";
+        c.fillRect(cx - 1.5, cy + 1, 3, 5);
+
+        if (seed > 0.45) {
+          // Round deciduous tree
+          c.fillStyle = seed > 0.72 ? "#4d8a4b" : "#5a9954";
+          c.beginPath();
+          c.arc(cx, cy - 2, 6, 0, Math.PI * 2);
+          c.fill();
+          c.fillStyle = "rgba(255,255,255,0.12)";
+          c.beginPath();
+          c.arc(cx - 1.5, cy - 3.5, 3, 0, Math.PI * 2);
+          c.fill();
+        } else {
+          // Cozy pine tree
+          c.fillStyle = "#3f7347";
+          c.beginPath();
+          c.moveTo(cx, cy - 9);
+          c.lineTo(cx - 6, cy + 2);
+          c.lineTo(cx + 6, cy + 2);
+          c.closePath();
+          c.fill();
+        }
+      }
+
+      function renderWorldLayer(sim) {
+        wCtx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+
+        // 1. Roads & Bridges
+        for (const tile of sim.tiles) {
+          if (tile.road === ROAD.NONE) continue;
+          const px = tile.x * TILE_SIZE;
+          const py = tile.y * TILE_SIZE;
+
+          const hasN = (sim.getTile(tile.x, tile.y - 1)?.road || 0) !== ROAD.NONE || sim.getTile(tile.x, tile.y - 1)?.building;
+          const hasS = (sim.getTile(tile.x, tile.y + 1)?.road || 0) !== ROAD.NONE || sim.getTile(tile.x, tile.y + 1)?.building;
+          const hasW = (sim.getTile(tile.x - 1, tile.y)?.road || 0) !== ROAD.NONE || sim.getTile(tile.x - 1, tile.y)?.building;
+          const hasE = (sim.getTile(tile.x + 1, tile.y)?.road || 0) !== ROAD.NONE || sim.getTile(tile.x + 1, tile.y)?.building;
+
+          if (tile.road === ROAD.BRIDGE) {
+            wCtx.fillStyle = "#8a6242";
+            wCtx.fillRect(px, py + 3, TILE_SIZE, TILE_SIZE - 6);
+            wCtx.fillStyle = "#a67953";
+            for (let i = 2; i < TILE_SIZE; i += 4) {
+              wCtx.fillRect(px + i, py + 4, 2, TILE_SIZE - 8);
+            }
+            wCtx.fillStyle = "#5c3f28";
+            wCtx.fillRect(px, py + 2, TILE_SIZE, 2);
+            wCtx.fillRect(px, py + TILE_SIZE - 4, TILE_SIZE, 2);
+            continue;
+          }
+
+          const roadCol = tile.road === ROAD.COBBLE ? "#bfb4a3" : "#ccb68e";
+          const edgeCol = tile.road === ROAD.COBBLE ? "#9e9280" : "#b39c74";
+
+          wCtx.fillStyle = edgeCol;
+          wCtx.fillRect(px + 4, py + 4, 12, 12);
+          if (hasN) wCtx.fillRect(px + 4, py, 12, 6);
+          if (hasS) wCtx.fillRect(px + 4, py + 14, 12, 6);
+          if (hasW) wCtx.fillRect(px, py + 4, 6, 12);
+          if (hasE) wCtx.fillRect(px + 14, py + 4, 6, 12);
+
+          wCtx.fillStyle = roadCol;
+          wCtx.fillRect(px + 5, py + 5, 10, 10);
+          if (hasN) wCtx.fillRect(px + 5, py, 10, 6);
+          if (hasS) wCtx.fillRect(px + 5, py + 14, 10, 6);
+          if (hasW) wCtx.fillRect(px, py + 5, 6, 10);
+          if (hasE) wCtx.fillRect(px + 14, py + 5, 6, 10);
+
+          if (tile.lamp) {
+            wCtx.fillStyle = "#45423d";
+            wCtx.fillRect(px + 2, py + 2, 2, 5);
+            wCtx.fillStyle = "#ffe599";
+            wCtx.fillRect(px + 1.5, py + 1, 3, 2.5);
+          }
+        }
+
+        // 2. Buildings
+        for (const b of sim.buildings) {
+          drawBuilding(wCtx, b);
+        }
+
+        sim.worldDirty = false;
+      }
+
+      function drawBuilding(c, b) {
+        const px = b.x * TILE_SIZE;
+        const py = b.y * TILE_SIZE;
+
+        if (b.type.id === "plaza") {
+          c.fillStyle = "#cfc3b0";
+          c.fillRect(px + 1, py + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+          c.fillStyle = "#ded3c1";
+          c.fillRect(px + 3, py + 3, TILE_SIZE - 6, TILE_SIZE - 6);
+          // Fountain
+          c.fillStyle = "#8a8277";
+          c.beginPath();
+          c.arc(px + 10, py + 10, 5, 0, Math.PI * 2);
+          c.fill();
+          c.fillStyle = "#62a9c4";
+          c.beginPath();
+          c.arc(px + 10, py + 10, 3.5, 0, Math.PI * 2);
+          c.fill();
+          return;
+        }
+
+        if (b.type.id === "park") {
+          c.fillStyle = "#76b36b";
+          c.fillRect(px + 1, py + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+          // Flower patches
+          c.fillStyle = "#e87a82";
+          c.fillRect(px + 4, py + 14, 2, 2);
+          c.fillStyle = "#f2cf66";
+          c.fillRect(px + 14, py + 13, 2, 2);
+          c.fillStyle = "#87b5e8";
+          c.fillRect(px + 7, py + 15, 2, 2);
+          // Bench
+          c.fillStyle = "#8a5e3b";
+          c.fillRect(px + 11, py + 15, 5, 2);
+          drawTree(c, px + 8, py + 8, 0.8);
+          return;
+        }
+
+        // Building drop shadow
+        c.fillStyle = "rgba(32, 28, 24, 0.22)";
+        c.fillRect(px + 4, py + 5, 14, 14);
+
+        const isTall = b.type.id === "townhouse";
+        const wallY = isTall ? py + 5 : py + 8;
+        const wallH = isTall ? 13 : 10;
+
+        // Walls
+        c.fillStyle = b.wallColor;
+        c.fillRect(px + 3, wallY, 14, wallH);
+
+        // Chimney
+        if (b.type.smoke) {
+          c.fillStyle = "#7d6b61";
+          c.fillRect(px + 13, wallY - 5, 3, 5);
+        }
+
+        // Pitched Roof
+        c.fillStyle = b.roofColor;
+        c.beginPath();
+        c.moveTo(px + 2, wallY + 1);
+        c.lineTo(px + 10, wallY - 5);
+        c.lineTo(px + 18, wallY + 1);
+        c.closePath();
+        c.fill();
+
+        // Shop awning
+        if (b.type.category === "shop") {
+          c.fillStyle = b.type.id === "bakery" ? "#e05a47" : "#4b8a6b";
+          c.fillRect(px + 3, wallY + 4, 14, 2.5);
+        }
+
+        // Waterwheel for riverside mill
+        if (b.type.id === "mill") {
+          c.fillStyle = "#6e4a32";
+          c.beginPath();
+          c.arc(px + 17, py + 14, 3, 0, Math.PI * 2);
+          c.fill();
+        }
+
+        // Door
+        c.fillStyle = "#6b4730";
+        c.fillRect(px + 9, py + 14, 2.5, 4);
+
+        // Windows (daytime dark glass; night glow drawn in lighting pass)
+        c.fillStyle = "#4d616b";
+        c.fillRect(px + 5, wallY + 2, 2.5, 2.5);
+        c.fillRect(px + 12.5, wallY + 2, 2.5, 2.5);
+        if (isTall) {
+          c.fillRect(px + 5, wallY + 6, 2.5, 2.5);
+          c.fillRect(px + 12.5, wallY + 6, 2.5, 2.5);
+        }
+      }
+
+      // Compute smooth day/night light levels from exact sim time (hour + subTick)
+      function getDaylightState(simHourFloat) {
+        // 0..24
+        // Night: 21..5, Dawn: 5..8, Day: 8..17, Dusk: 17..21
+        let darkness = 0;
+        let tint = [14, 22, 50];
+        let lampAlpha = 0;
+
+        if (simHourFloat >= 5 && simHourFloat < 8) {
+          const t = (simHourFloat - 5) / 3;
+          darkness = 0.54 * (1 - t);
+          tint = [
+            Math.round(18 + 210 * t),
+            Math.round(24 + 120 * t),
+            Math.round(52 + 60 * t)
+          ];
+          lampAlpha = Math.max(0, 1 - t * 1.4);
+        } else if (simHourFloat >= 8 && simHourFloat < 17) {
+          darkness = 0;
+          lampAlpha = 0;
+        } else if (simHourFloat >= 17 && simHourFloat < 21) {
+          const t = (simHourFloat - 17) / 4;
+          darkness = 0.54 * t;
+          // Warm amber dusk transitioning to deep indigo night
+          tint = [
+            Math.round(235 * (1 - t) + 14 * t),
+            Math.round(135 * (1 - t) + 22 * t),
+            Math.round(65 * (1 - t) + 50 * t)
+          ];
+          lampAlpha = Math.min(1, t * 1.5);
+        } else {
+          darkness = 0.54;
+          tint = [14, 22, 50];
+          lampAlpha = 1;
+        }
+
+        return { darkness, tint, lampAlpha };
+      }
+
+      function renderFrame(sim, subTick, nowMs, selectedObj, hoveredObj) {
+        if (sim.terrainDirty) renderTerrainLayer(sim);
+        if (sim.worldDirty) renderWorldLayer(sim);
+
+        // 1. Base static layers
+        ctx.drawImage(terrainCanvas, 0, 0);
+
+        // 2. Gentle animated water shimmer
+        const waveT = nowMs * 0.002;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
+        for (const tile of sim.tiles) {
+          if (tile.terrain === TERRAIN.WATER || tile.terrain === TERRAIN.DEEP_WATER) {
+            if ((tile.x * 7 + tile.y * 13) % 5 === 0) {
+              const offset = Math.sin(waveT + tile.x + tile.y * 0.7) * 2.5;
+              ctx.fillRect(tile.x * TILE_SIZE + 5 + offset, tile.y * TILE_SIZE + 9, 5, 1.5);
+            }
+          }
+        }
+
+        ctx.drawImage(worldCanvas, 0, 0);
+
+        // 3. Citizens
+        const walkBob = Math.abs(Math.sin(nowMs * 0.012)) * 1.3;
+        for (const cit of sim.citizens) {
+          const isMoving = cit.stepStartX !== cit.stepEndX || cit.stepStartY !== cit.stepEndY;
+          const ix = cit.stepStartX + (cit.stepEndX - cit.stepStartX) * subTick;
+          const iy = cit.stepStartY + (cit.stepEndY - cit.stepStartY) * subTick;
+
+          // Hide sleeping citizens inside home at night unless moving
+          const hour = sim.tick % 24;
+          const atHomeSleeping = !isMoving && cit.targetBld === cit.home && (hour >= 22 || hour < 5);
+          if (atHomeSleeping) continue;
+
+          const cx = ix * TILE_SIZE + 10 + cit.sideOffsetX;
+          const cy = iy * TILE_SIZE + 12 + cit.sideOffsetY - (isMoving ? walkBob : 0);
+
+          // Shadow
+          ctx.fillStyle = "rgba(0,0,0,0.25)";
+          ctx.beginPath();
+          ctx.ellipse(cx, iy * TILE_SIZE + 15 + cit.sideOffsetY, 3.2, 1.6, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Coat/Body
+          ctx.fillStyle = cit.coatColor;
+          ctx.beginPath();
+          ctx.roundRect(cx - 2.6, cy - 3.5, 5.2, 5.5, 1.5);
+          ctx.fill();
+
+          // Head
+          ctx.fillStyle = "#f2cfb6";
+          ctx.beginPath();
+          ctx.arc(cx, cy - 5.2, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Hair
+          ctx.fillStyle = cit.hairColor;
+          ctx.beginPath();
+          ctx.arc(cx, cy - 6.0, 2.2, Math.PI, 0);
+          ctx.fill();
+        }
+
+        // 4. Chimney smoke particles
+        updateAndDrawSmoke(sim, nowMs);
+
+        // 5. Day/Night Lighting & Warm Windows/Streetlamps
+        const simHourFloat = (sim.tick % 24) + subTick;
+        const { darkness, tint, lampAlpha } = getDaylightState(simHourFloat);
+
+        if (darkness > 0.02) {
+          lCtx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+          lCtx.fillStyle = `rgba(${tint[0]}, ${tint[1]}, ${tint[2]}, ${darkness})`;
+          lCtx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+          // Punch warm light pools out of the darkness mask
+          if (lampAlpha > 0.05) {
+            lCtx.globalCompositeOperation = "destination-out";
+
+            for (const tile of sim.tiles) {
+              if (!tile.lamp) continue;
+              const lx = tile.x * TILE_SIZE + 3;
+              const ly = tile.y * TILE_SIZE + 3;
+              const grad = lCtx.createRadialGradient(lx, ly, 2, lx, ly, 28);
+              grad.addColorStop(0, `rgba(0,0,0,${0.85 * lampAlpha})`);
+              grad.addColorStop(1, "rgba(0,0,0,0)");
+              lCtx.fillStyle = grad;
+              lCtx.beginPath();
+              lCtx.arc(lx, ly, 28, 0, Math.PI * 2);
+              lCtx.fill();
+            }
+
+            for (const b of sim.buildings) {
+              if (b.type.id === "park") continue;
+              const bx = b.x * TILE_SIZE + 10;
+              const by = b.y * TILE_SIZE + 11;
+              const radius = b.type.id === "plaza" ? 34 : 22;
+              const grad = lCtx.createRadialGradient(bx, by, 2, bx, by, radius);
+              grad.addColorStop(0, `rgba(0,0,0,${0.7 * lampAlpha})`);
+              grad.addColorStop(1, "rgba(0,0,0,0)");
+              lCtx.fillStyle = grad;
+              lCtx.beginPath();
+              lCtx.arc(bx, by, radius, 0, Math.PI * 2);
+              lCtx.fill();
+            }
+            lCtx.globalCompositeOperation = "source-over";
+          }
+
+          ctx.drawImage(lightCanvas, 0, 0);
+
+          // Warm amber glow on windows & lamps
+          if (lampAlpha > 0.05) {
+            for (const b of sim.buildings) {
+              if (b.type.id === "park" || b.type.id === "plaza") continue;
+              const px = b.x * TILE_SIZE;
+              const py = b.y * TILE_SIZE;
+              const wallY = b.type.id === "townhouse" ? py + 5 : py + 8;
+              ctx.fillStyle = `rgba(255, 214, 112, ${0.9 * lampAlpha})`;
+              ctx.fillRect(px + 5, wallY + 2, 2.5, 2.5);
+              ctx.fillRect(px + 12.5, wallY + 2, 2.5, 2.5);
+              if (b.type.id === "townhouse") {
+                ctx.fillRect(px + 5, wallY + 6, 2.5, 2.5);
+                ctx.fillRect(px + 12.5, wallY + 6, 2.5, 2.5);
+              }
+            }
+
+            // Fireflies over meadows & water at night
+            for (const f of sim.fireflies) {
+              const fx = f.x + Math.sin(nowMs * 0.001 * f.speed + f.phase) * 14;
+              const fy = f.y + Math.cos(nowMs * 0.0012 * f.speed + f.phase) * 10;
+              const pulse = (Math.sin(nowMs * 0.004 + f.phase) + 1) * 0.5;
+              ctx.fillStyle = `rgba(218, 245, 130, ${pulse * 0.75 * lampAlpha})`;
+              ctx.beginPath();
+              ctx.arc(fx, fy, 1.6, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+
+        // 6. Selection / Hover highlight
+        const highlight = selectedObj || hoveredObj;
+        if (highlight) {
+          ctx.save();
+          ctx.strokeStyle = selectedObj ? "#fff4d4" : "rgba(255,255,255,0.65)";
+          ctx.lineWidth = 2;
+          if (highlight.kind === "citizen") {
+            const c = highlight.obj;
+            const ix = c.stepStartX + (c.stepEndX - c.stepStartX) * subTick;
+            const iy = c.stepStartY + (c.stepEndY - c.stepStartY) * subTick;
+            const cx = ix * TILE_SIZE + 10 + c.sideOffsetX;
+            const cy = iy * TILE_SIZE + 9 + c.sideOffsetY;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+            ctx.stroke();
+          } else if (highlight.kind === "building") {
+            const b = highlight.obj;
+            ctx.strokeRect(b.x * TILE_SIZE + 1, b.y * TILE_SIZE + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+          }
+          ctx.restore();
+        }
+      }
+
+      let lastSmokeSpawn = 0;
+      function updateAndDrawSmoke(sim, nowMs) {
+        if (nowMs - lastSmokeSpawn > 350) {
+          lastSmokeSpawn = nowMs;
+          const hour = sim.tick % 24;
+          const active = hour >= 5 && hour <= 22;
+          if (active) {
+            for (const b of sim.buildings) {
+              if (!b.type.smoke) continue;
+              if (((b.id * 17 + Math.floor(nowMs / 350)) % 4) === 0) {
+                const wallY = b.type.id === "townhouse" ? b.y * TILE_SIZE + 5 : b.y * TILE_SIZE + 8;
+                sim.smokeParticles.push({
+                  x: b.x * TILE_SIZE + 14.5,
+                  y: wallY - 5,
+                  age: 0,
+                  maxAge: 2400
+                });
+              }
+            }
+          }
+        }
+
+        for (let i = sim.smokeParticles.length - 1; i >= 0; i--) {
+          const p = sim.smokeParticles[i];
+          p.age += 16;
+          if (p.age >= p.maxAge) {
+            sim.smokeParticles.splice(i, 1);
+            continue;
+          }
+          const t = p.age / p.maxAge;
+          const sx = p.x + Math.sin(t * 4 + p.x) * 2.5 + t * 4;
+          const sy = p.y - t * 14;
+          ctx.fillStyle = `rgba(245, 240, 232, ${(1 - t) * 0.42})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 1.5 + t * 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // =========================================================
+      // 6. UI, INTERACTION & FIXED-STEP LOOP
+      // =========================================================
+      let sim = new CitySim(SEED);
+      let isPlaying = true;
+      let speed = 1;
+      let accumulator = 0;
+      let lastFrameTime = performance.now();
+      let selectedObj = null;
+      let hoveredObj = null;
+
+      const elPhase = document.getElementById("stat-phase");
+      const elDay = document.getElementById("stat-day");
+      const elTime = document.getElementById("stat-time");
+      const elPop = document.getElementById("stat-pop");
+      const elBld = document.getElementById("stat-bld");
+
+      const btnPlay = document.getElementById("btn-play");
+      const btnStep = document.getElementById("btn-step");
+      const btnReset = document.getElementById("btn-reset");
+      const speedBtns = document.querySelectorAll("[data-speed]");
+
+      const inspector = document.getElementById("inspector");
+      const insTitle = document.getElementById("ins-title");
+      const insBody = document.getElementById("ins-body");
+      const insClose = document.getElementById("ins-close");
+
+      function updateHUD() {
+        const hour = sim.tick % 24;
+        const day = Math.floor(sim.tick / 24) + 1;
+        elDay.textContent = day;
+        elTime.textContent = `${String(hour).padStart(2, "0")}:00`;
+        elPop.textContent = sim.citizens.length;
+        elBld.textContent = sim.buildings.length;
+
+        let phase = "Night";
+        if (hour >= 5 && hour < 8) phase = "Dawn";
+        else if (hour >= 8 && hour < 17) phase = "Day";
+        else if (hour >= 17 && hour < 20) phase = "Golden Hour";
+        elPhase.textContent = phase;
+
+        if (selectedObj) renderInspector();
+      }
+
+      function renderInspector() {
+        if (!selectedObj) {
+          inspector.classList.remove("visible");
+          return;
+        }
+        inspector.classList.add("visible");
+        if (selectedObj.kind === "citizen") {
+          const c = selectedObj.obj;
+          insTitle.textContent = c.name;
+          insBody.innerHTML = `
+            <div class="inspector-row"><span>Role</span><strong>${c.job}</strong></div>
+            <div class="inspector-row"><span>Activity</span><strong>${c.activity}</strong></div>
+            <div class="inspector-row"><span>Home</span><strong>${c.home.type.name} (${c.home.x},${c.home.y})</strong></div>
+            <div class="inspector-row"><span>Workplace</span><strong>${c.work.type.name} (${c.work.x},${c.work.y})</strong></div>
+          `;
+        } else if (selectedObj.kind === "building") {
+          const b = selectedObj.obj;
+          insTitle.textContent = b.type.name;
+          const rows = [`<div class="inspector-row"><span>Location</span><strong>(${b.x}, ${b.y})</strong></div>`];
+          if (b.type.housing > 0) {
+            rows.push(`<div class="inspector-row"><span>Residents</span><strong>${b.residents.length} / ${b.type.housing}</strong></div>`);
+          }
+          if (b.type.jobs > 0) {
+            rows.push(`<div class="inspector-row"><span>Workers</span><strong>${b.workers.length} / ${b.type.jobs}</strong></div>`);
+          }
+          rows.push(`<div class="inspector-row"><span>Built</span><strong>Day ${Math.floor(b.builtTick / 24) + 1}</strong></div>`);
+          insBody.innerHTML = rows.join("");
+        }
+      }
+
+      function pickAtCanvas(clientX, clientY, subTick) {
+        const rect = mainCanvas.getBoundingClientRect();
+        const mx = ((clientX - rect.left) / rect.width) * CANVAS_W;
+        const my = ((clientY - rect.top) / rect.height) * CANVAS_H;
+
+        // Check citizens first (smaller targets)
+        let bestCit = null;
+        let bestDist = 11;
+        for (const c of sim.citizens) {
+          const ix = c.stepStartX + (c.stepEndX - c.stepStartX) * subTick;
+          const iy = c.stepStartY + (c.stepEndY - c.stepStartY) * subTick;
+          const cx = ix * TILE_SIZE + 10 + c.sideOffsetX;
+          const cy = iy * TILE_SIZE + 9 + c.sideOffsetY;
+          const d = Math.hypot(mx - cx, my - cy);
+          if (d < bestDist) {
+            bestDist = d;
+            bestCit = c;
+          }
+        }
+        if (bestCit) return { kind: "citizen", obj: bestCit };
+
+        const tx = Math.floor(mx / TILE_SIZE);
+        const ty = Math.floor(my / TILE_SIZE);
+        const tile = sim.getTile(tx, ty);
+        if (tile && tile.building) {
+          return { kind: "building", obj: tile.building };
+        }
+        return null;
+      }
+
+      mainCanvas.addEventListener("click", (e) => {
+        const stepMs = BASE_TICK_MS / speed;
+        const subTick = isPlaying ? Math.min(1, accumulator / stepMs) : 0;
+        selectedObj = pickAtCanvas(e.clientX, e.clientY, subTick);
+        renderInspector();
+      });
+
+      mainCanvas.addEventListener("mousemove", (e) => {
+        const stepMs = BASE_TICK_MS / speed;
+        const subTick = isPlaying ? Math.min(1, accumulator / stepMs) : 0;
+        hoveredObj = pickAtCanvas(e.clientX, e.clientY, subTick);
+      });
+
+      mainCanvas.addEventListener("mouseleave", () => {
+        hoveredObj = null;
+      });
+
+      insClose.addEventListener("click", () => {
+        selectedObj = null;
+        renderInspector();
+      });
+
+      btnPlay.addEventListener("click", () => {
+        isPlaying = !isPlaying;
+        btnPlay.textContent = isPlaying ? "Pause" : "Play";
+        btnPlay.classList.toggle("active", isPlaying);
+      });
+
+      btnStep.addEventListener("click", () => {
+        accumulator = 0;
+        sim.stepTick();
+        updateHUD();
+      });
+
+      speedBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          speed = Number(btn.dataset.speed);
+          speedBtns.forEach((b) => b.classList.toggle("active", b === btn));
+        });
+      });
+
+      btnReset.addEventListener("click", () => {
+        sim = new CitySim(SEED);
+        accumulator = 0;
+        selectedObj = null;
+        hoveredObj = null;
+        renderInspector();
+        updateHUD();
+      });
+
+      function loop(now) {
+        const dt = Math.min(100, now - lastFrameTime);
+        lastFrameTime = now;
+
+        const stepMs = BASE_TICK_MS / speed;
+        if (isPlaying) {
+          accumulator += dt;
+          while (accumulator >= stepMs) {
+            accumulator -= stepMs;
+            sim.stepTick();
+            updateHUD();
+          }
+        }
+
+        const subTick = Math.min(1, accumulator / stepMs);
+        renderFrame(sim, subTick, now, selectedObj, hoveredObj);
+        requestAnimationFrame(loop);
+      }
+
+      updateHUD();
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
