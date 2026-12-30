@@ -4,6 +4,20 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import rehypeExternalLinks from 'rehype-external-links';
 
+// Remove the tabindex="0" that shiki adds to <pre> elements.
+// Non-interactive elements should not be in the tab order.
+function rehypeRemovePreTabindex() {
+  return (tree) => {
+    const walk = (node) => {
+      if (node.type === 'element' && node.tagName === 'pre' && node.properties) {
+        delete node.properties.tabIndex;
+      }
+      node.children?.forEach(walk);
+    };
+    walk(tree);
+  };
+}
+
 export default defineConfig({
   site: 'https://abebrandsma.com',
   output: 'static',
@@ -22,8 +36,15 @@ export default defineConfig({
     ],
   },
   markdown: {
-    syntaxHighlight: false,
+    shikiConfig: {
+      themes: { light: 'github-light-default', dark: 'github-dark-default' },
+      defaultColor: false, // colours come from post.css, per theme
+    },
     remarkPlugins: [remarkMath],
-    rehypePlugins: [rehypeKatex, [rehypeExternalLinks, { target: '_blank', rel: [] }]],
+    rehypePlugins: [
+      rehypeKatex,
+      rehypeRemovePreTabindex,
+      [rehypeExternalLinks, { target: '_blank', rel: [] }],
+    ],
   },
 });

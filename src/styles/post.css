@@ -91,6 +91,12 @@
 .prose pre code {
   font-size: inherit;
 }
+.prose pre span {
+  color: var(--shiki-light);
+}
+[data-theme='dark'] .prose pre span {
+  color: var(--shiki-dark);
+}
 
 /* Reading column + margin note. Wraps to one column when it no longer fits. */
 .row {

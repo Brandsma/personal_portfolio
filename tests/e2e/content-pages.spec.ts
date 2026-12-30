@@ -50,6 +50,20 @@ test('an image zooms on click and Escape closes it', async ({ page }) => {
   await expect(page).toHaveURL('/posts/time-to-do-nothing-again/');
 });
 
+test('code is highlighted, with its own colours per theme', async ({ page }) => {
+  await page.goto('/work/invertible-flows/');
+  const colours = () =>
+    page
+      .locator('.prose pre')
+      .first()
+      .locator('span')
+      .evaluateAll((spans) => [...new Set(spans.map((s) => getComputedStyle(s).color))]);
+  const light = await colours();
+  expect(light.length).toBeGreaterThan(2);
+  await page.locator('#theme-toggle').click();
+  expect(await colours()).not.toEqual(light);
+});
+
 test.describe('sphere figure', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/work/invertible-flows/');
