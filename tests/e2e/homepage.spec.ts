@@ -43,6 +43,22 @@ test.describe('Front page', () => {
   });
 });
 
+test.describe('Hotkey hint', () => {
+  test('shows with a keyboard', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('.keys')).toHaveText(/j k move · enter open · \/ search/);
+  });
+
+  test.describe('on a touch screen', () => {
+    test.use({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true });
+
+    test('is hidden', async ({ page }) => {
+      await page.goto('/');
+      await expect(page.locator('.keys')).toBeHidden();
+    });
+  });
+});
+
 test.describe('Without JavaScript', () => {
   test.use({ javaScriptEnabled: false });
 
@@ -51,6 +67,7 @@ test.describe('Without JavaScript', () => {
     await expect(page.locator('#entries li').first()).toBeVisible();
     await expect(page.locator('#filter-open')).toBeHidden();
     await expect(page.locator('#theme-toggle')).toBeHidden();
+    await expect(page.locator('.keys')).toBeHidden();
     await page.goto('/archive/');
     expect(await page.locator('main li').count()).toBeGreaterThanOrEqual(ENTRIES);
   });

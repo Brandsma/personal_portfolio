@@ -83,7 +83,11 @@ button {
   text-decoration: underline;
 }
 .bar button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   min-width: 24px;
+  align-self: stretch;
   background: none;
   border: 0;
   line-height: inherit;

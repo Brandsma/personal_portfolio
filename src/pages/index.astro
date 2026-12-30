@@ -40,7 +40,13 @@ const entries = await getEntries();
       }
     </ol>
     <p id="empty" hidden>Nothing matches.</p>
-    <a class="meta all" href="/archive/">full archive</a>
+    <div class="meta end">
+      <a href="/archive/">full archive</a>
+      <span class="keys needs-js">
+        <kbd>j</kbd>
+        <kbd>k</kbd> move · <kbd>enter</kbd> open · <kbd>/</kbd> search
+      </span>
+    </div>
   </main>
 </Base>
 
@@ -88,9 +94,24 @@ const entries = await getEntries();
     color: var(--muted);
     font-size: 14px;
   }
-  .all {
-    align-self: flex-start;
+  .end {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px 18px;
     margin-left: 36px;
+  }
+  kbd {
+    padding: 0 4px;
+    border: 1px solid var(--hairline);
+    font: inherit;
+    font-size: 12px;
+  }
+  /* No keyboard, no hint. */
+  @media (hover: none) {
+    .keys {
+      display: none;
+    }
   }
 </style>
 
