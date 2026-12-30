@@ -1,0 +1,99 @@
+/* The page shell and the lists. Post bodies are in post.css. */
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.45;
+}
+[hidden] {
+  display: none !important;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+  border-radius: 0;
+}
+button {
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.page {
+  max-width: var(--page);
+  margin: 0 auto;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.meta {
+  color: var(--muted);
+  font-size: 13px;
+}
+.label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 var(--gutter);
+  background: var(--bar);
+  color: var(--on-ink);
+}
+.bar::before {
+  content: '';
+  width: 16px;
+  height: 16px;
+  background: var(--accent);
+}
+.bar :focus-visible {
+  outline-color: var(--on-ink);
+}
+.bar a,
+.bar button {
+  padding: 11px 0;
+}
+.bar .brand {
+  margin-right: auto;
+  font-weight: 600;
+}
+.bar nav a[aria-current] {
+  text-decoration: underline;
+}
+.bar button {
+  min-width: 24px;
+  background: none;
+  border: 0;
+  line-height: inherit;
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 14px var(--gutter) 28px;
+  border-top: 2px solid var(--ink);
+  font-size: 14px;
+}

@@ -1,17 +1,15 @@
 ---
-import '../styles/global.css';
+import '../styles/tokens.css';
+import '../styles/shell.css';
+import { DESCRIPTION, EMAIL, GITHUB, LINKEDIN } from '../lib/site';
 
 interface Props {
   title?: string;
   description?: string;
-  cmdItems?: Array<{ kind: string; title: string; href: string }>;
 }
 
-const {
-  title = 'abe brandsma | ai research engineer',
-  description = 'AI research engineer based in Utrecht, NL. Physics-informed ML, retrieval & graph systems, and the infrastructure that supports production-ready research.',
-  cmdItems = [],
-} = Astro.props;
+const { title, description = DESCRIPTION } = Astro.props;
+const current = (path: string) => (Astro.url.pathname === path ? 'page' : undefined);
 ---
 
 <!doctype html>
@@ -19,181 +17,56 @@ const {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>{title}</title>
+    <title>{title ? `${title} · Abe Brandsma` : 'Abe Brandsma'}</title>
     <meta name="description" content={description} />
+    <script is:inline>
+      // Before first paint, so a saved dark theme never flashes light.
+      document.documentElement.dataset.theme = localStorage.getItem('portfolio_theme') ?? 'light';
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Serif:ital,wght@0,400;0,500;0,600;1,400&display=swap"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap"
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"
-      crossorigin="anonymous"
-    />
+    <noscript>
+      <style>
+        .needs-js {
+          display: none !important;
+        }
+      </style>
+    </noscript>
+    <slot name="head" />
   </head>
   <body>
-    <header class="top">
-      <div class="top-inner">
-        <a class="brand" href="/"
-          ><span class="caret">▌</span>abebrandsma<span class="dot">.com</span></a
-        >
-        <span class="clock" id="clock">--:-- Amsterdam</span>
-        <nav>
-          <a href="/#work">work</a>
-          <a href="/#writing">writing</a>
-          <a href="/#about">about</a>
-          <a href="/#contact">contact</a>
+    <div class="page">
+      <header class="bar">
+        <a class="brand" href="/" aria-current={current('/')}>abe brandsma</a>
+        <nav aria-label="Site">
+          <a href="/about/" aria-current={current('/about/')}>about</a>
         </nav>
-        <button
-          class="theme-toggle"
-          id="theme-toggle"
-          aria-label="toggle theme"
-          title="toggle dark/light">◐</button
+        <button class="needs-js" id="theme-toggle" type="button" aria-label="Toggle dark theme"
+          >◐</button
         >
-      </div>
-    </header>
+      </header>
 
-    <slot />
+      <slot />
 
-    <div class="cmd" id="cmd" role="dialog" aria-modal="true" aria-hidden="true">
-      <div class="cmd-box">
-        <input
-          id="cmd-input"
-          placeholder="search work, writing, /about, /contact …"
-          autocomplete="off"
-          spellcheck="false"
-        />
-        <div class="cmd-results" id="cmd-results"></div>
-        <div class="cmd-hint">
-          <span><kbd>↑</kbd><kbd>↓</kbd> nav</span>
-          <span><kbd>↵</kbd> open</span>
-          <span><kbd>esc</kbd> close</span>
-        </div>
-      </div>
+      <footer class="foot">
+        <a href={GITHUB}>github</a>
+        <a href={LINKEDIN}>linkedin</a>
+        <a href={EMAIL}>email</a>
+        <a href="/rss.xml">rss</a>
+      </footer>
     </div>
 
-    <script is:inline define:vars={{ cmdItems }}>
-      // Theme: apply before paint to avoid flash
-      (function () {
-        const saved = localStorage.getItem('portfolio_theme');
-        if (saved) document.documentElement.setAttribute('data-theme', saved);
-      })();
-
-      document.getElementById('theme-toggle')?.addEventListener('click', () => {
-        const current = document.documentElement.getAttribute('data-theme');
-        const next = current === 'dark' ? 'light' : 'dark';
-        document.documentElement.setAttribute('data-theme', next);
-        localStorage.setItem('portfolio_theme', next);
+    <script>
+      document.getElementById('theme-toggle')!.addEventListener('click', () => {
+        const root = document.documentElement;
+        root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+        localStorage.setItem('portfolio_theme', root.dataset.theme);
       });
-
-      // Live clock
-      const clockEl = document.getElementById('clock');
-      const clockFormatter = new Intl.DateTimeFormat('en-GB', {
-        timeZone: 'Europe/Amsterdam',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      });
-
-      function tick() {
-        if (!clockEl) return;
-        clockEl.textContent = clockFormatter.format(new Date()) + ' Amsterdam';
-      }
-      tick();
-      setInterval(tick, 30_000);
-
-      // Command palette
-      const cmd = document.getElementById('cmd');
-      const input = document.getElementById('cmd-input');
-      const results = document.getElementById('cmd-results');
-
-      if (cmd && input && results) {
-        let sel = 0;
-        const all = /** @type {Array<{kind:string,title:string,href:string}>} */ (cmdItems);
-
-        function open() {
-          cmd.classList.add('open');
-          cmd.setAttribute('aria-hidden', 'false');
-          input.value = '';
-          render('');
-          setTimeout(() => input.focus(), 30);
-        }
-        function close() {
-          cmd.classList.remove('open');
-          cmd.setAttribute('aria-hidden', 'true');
-        }
-        function render(q) {
-          const ql = q.trim().toLowerCase();
-          const hits = ql
-            ? all.filter((x) => x.title.toLowerCase().includes(ql) || x.kind.includes(ql))
-            : all.slice(0, 8);
-          sel = 0;
-          results.innerHTML = hits
-            .map(
-              (h, i) =>
-                `<div class="item${i === 0 ? ' sel' : ''}" data-href="${h.href}">` +
-                `<span class="kind">${h.kind}</span><span>${h.title}</span></div>`,
-            )
-            .join('');
-        }
-        function move(dir) {
-          const items = results.querySelectorAll('.item');
-          if (!items.length) return;
-          items[sel]?.classList.remove('sel');
-          sel = (sel + dir + items.length) % items.length;
-          items[sel].classList.add('sel');
-          items[sel].scrollIntoView({ block: 'nearest' });
-        }
-        function go() {
-          const item = /** @type {HTMLElement|null} */ (results.querySelector('.item.sel'));
-          if (item?.dataset.href) {
-            window.location.href = item.dataset.href;
-            close();
-          }
-        }
-
-        document.addEventListener('keydown', (e) => {
-          const isOpen = cmd.classList.contains('open');
-          const tag = (document.activeElement?.tagName || '').toLowerCase();
-          if (!isOpen && (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key === 'k'))) {
-            if (tag !== 'input' && tag !== 'textarea') {
-              e.preventDefault();
-              open();
-            }
-          } else if (e.key === 'Escape' && isOpen) {
-            close();
-          } else if (isOpen) {
-            if (e.key === 'ArrowDown') {
-              e.preventDefault();
-              move(1);
-            } else if (e.key === 'ArrowUp') {
-              e.preventDefault();
-              move(-1);
-            } else if (e.key === 'Enter') {
-              e.preventDefault();
-              go();
-            }
-          }
-        });
-        input.addEventListener('input', (e) =>
-          render(/** @type {HTMLInputElement} */ (e.target).value),
-        );
-        cmd.addEventListener('click', (e) => {
-          if (e.target === cmd) close();
-        });
-        results.addEventListener('click', (e) => {
-          const item = /** @type {HTMLElement|null} */ (
-            e.target instanceof Element ? e.target.closest('.item') : null
-          );
-          if (item?.dataset.href) {
-            window.location.href = item.dataset.href;
-            close();
-          }
-        });
-      }
     </script>
   </body>
 </html>
