@@ -1,6 +1,7 @@
 ---
 import '../styles/tokens.css';
 import '../styles/shell.css';
+import Palette from '../components/Palette.astro';
 import { DESCRIPTION, EMAIL, GITHUB, LINKEDIN } from '../lib/site';
 
 interface Props {
@@ -61,6 +62,8 @@ const current = (path: string) => (Astro.url.pathname === path ? 'page' : undefi
         <a href="/rss.xml">rss</a>
       </footer>
     </div>
+
+    <Palette />
 
     <script>
       document.getElementById('theme-toggle')!.addEventListener('click', () => {
