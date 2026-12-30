@@ -6,10 +6,10 @@ import { fmtDate } from '../lib/format';
 const posts = (await getCollection('posts')).sort(
   (a, b) => new Date(b.data.date).getTime() - new Date(a.data.date).getTime(),
 );
-const FEATURED_POSTS = posts.filter((p) => p.data.featured);
+const FEATURED_POSTS = posts;
 
-const WORK = (await getCollection('work')).sort((a, b) => a.data.order - b.data.order);
-const FEATURED = WORK.filter((w) => w.data.featured);
+const WORK = (await getCollection('work')).sort((a, b) => b.data.date.localeCompare(a.data.date));
+const FEATURED = WORK;
 
 // the palette searches everything, featured or not
 const cmdItems = [
@@ -65,19 +65,19 @@ const cmdItems = [
       <ol class="list" id="work-list">
         {
           FEATURED.map((w) => (
-            <li data-tag={w.data.tag}>
+            <li data-tag={w.data.tags[0]}>
               <div>
                 <div class="row-title">
                   <a href={`/work/${w.slug}`}>{w.data.title}</a>
                 </div>
                 <div class="row-meta">
-                  <span class="stat">{w.data.year}</span>
+                  <span class="stat">{w.data.dateLabel}</span>
                   <span class="sep">·</span>
-                  <span class="tag">{w.data.tag}</span>
+                  <span class="tag">{w.data.tags[0]}</span>
                   <span class="sep">·</span>
-                  <span>{w.data.venue}</span>
+                  <span>{w.data.tags.join(', ')}</span>
                   <span class="sep">·</span>
-                  <span class="dim">{w.data.note}</span>
+                  <span class="dim">{w.data.deck}</span>
                 </div>
               </div>
             </li>
@@ -109,7 +109,7 @@ const cmdItems = [
       <ol class="list" id="post-list">
         {
           FEATURED_POSTS.map((p) => (
-            <li data-tag={p.data.tag} data-slug={p.slug}>
+            <li data-tag={p.data.tags[0]} data-slug={p.slug}>
               <div>
                 <div class="row-title">
                   <a href={`/posts/${p.slug}`}>{p.data.title}</a>
@@ -117,13 +117,13 @@ const cmdItems = [
                 <div class="row-meta">
                   <span class="stat">{fmtDate(p.data.date)}</span>
                   <span class="sep">·</span>
-                  <span class="tag">{p.data.tag}</span>
+                  <span class="tag">{p.data.tags[0]}</span>
                   <span class="sep">·</span>
                   <span>{p.data.reading}</span>
                 </div>
                 <div class="row-expand" aria-hidden="true">
                   <div class="row-expand-inner">
-                    {p.data.excerpt}
+                    {p.data.deck}
                     <a class="read" href={`/posts/${p.slug}`}>
                       read the whole thing
                     </a>

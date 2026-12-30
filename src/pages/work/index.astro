@@ -3,18 +3,24 @@ import Base from '../../layouts/Base.astro';
 import ArchiveList from '../../components/ArchiveList.astro';
 import { getCollection } from 'astro:content';
 
-const work = (await getCollection('work')).sort((a, b) => a.data.order - b.data.order);
+const work = (await getCollection('work')).sort((a, b) => b.data.date.localeCompare(a.data.date));
 
-const tags = [...new Set(work.map((w) => w.data.tag))];
+const tags = [...new Set(work.map((w) => w.data.tags[0]))];
 
 const items = work.map((w) => ({
   title: w.data.title,
   href: `/work/${w.slug}`,
-  tag: w.data.tag,
-  stat: w.data.year,
-  extra: [w.data.venue],
-  dim: w.data.note,
-  search: [w.data.title, w.data.tag, w.data.venue, w.data.note, w.data.year].join(' '),
+  tag: w.data.tags[0],
+  stat: w.data.dateLabel ?? '',
+  extra: [w.data.tags.join(', ')],
+  dim: w.data.deck,
+  search: [
+    w.data.title,
+    w.data.tags[0],
+    w.data.tags.join(', '),
+    w.data.deck,
+    w.data.dateLabel ?? '',
+  ].join(' '),
 }));
 
 const cmdItems = [

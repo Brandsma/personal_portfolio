@@ -8,22 +8,17 @@ const posts = (await getCollection('posts')).sort(
   (a, b) => new Date(b.data.date).getTime() - new Date(a.data.date).getTime(),
 );
 
-const tags = [...new Set(posts.map((p) => p.data.tag))];
+const tags = [...new Set(posts.map((p) => p.data.tags[0]))];
 
 const items = posts.map((p) => ({
   title: p.data.title,
   href: `/posts/${p.slug}`,
-  tag: p.data.tag,
+  tag: p.data.tags[0],
   stat: fmtDate(p.data.date),
-  extra: [p.data.reading],
-  search: [
-    p.data.title,
-    p.data.tag,
-    p.data.deck,
-    p.data.excerpt,
-    p.data.reading,
-    fmtDate(p.data.date),
-  ].join(' '),
+  extra: [p.data.reading ?? ''],
+  search: [p.data.title, p.data.tags[0], p.data.deck, p.data.reading, fmtDate(p.data.date)].join(
+    ' ',
+  ),
 }));
 
 const cmdItems = [

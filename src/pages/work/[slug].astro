@@ -21,7 +21,7 @@ const cmdItems = [
 ];
 ---
 
-<Base title={`${item.data.title} · abe brandsma`} description={item.data.note} cmdItems={cmdItems}>
+<Base title={`${item.data.title} · abe brandsma`} description={item.data.deck} cmdItems={cmdItems}>
   <main class="work-wrap">
     <div class="crumbs reveal d1">
       <a href="/">~</a><span class="sep">/</span>
@@ -32,12 +32,12 @@ const cmdItems = [
     <article class="reveal d2">
       <div class="work-head">
         <div class="work-meta">
-          <span class="stat">{item.data.year}</span>
-          <span class="tag">{item.data.tag}</span>
-          <span>{item.data.venue}</span>
+          <span class="stat">{item.data.dateLabel}</span>
+          <span class="tag">{item.data.tags[0]}</span>
+          <span>{item.data.tags.join(', ')}</span>
         </div>
         <h1 class="work-title">{item.data.title}</h1>
-        <div class="dim" style="font-size:12.5px;margin-top:.4rem">{item.data.note}</div>
+        <div class="dim" style="font-size:12.5px;margin-top:.4rem">{item.data.deck}</div>
       </div>
 
       <div class="work-body">

@@ -30,11 +30,7 @@ const cmdItems = allPosts.map((p) => ({
 }));
 ---
 
-<Base
-  title={`${post.data.title} · abe brandsma`}
-  description={post.data.excerpt}
-  cmdItems={cmdItems}
->
+<Base title={`${post.data.title} · abe brandsma`} description={post.data.deck} cmdItems={cmdItems}>
   <div class="progress" id="progress"></div>
 
   <main class="post-wrap">
@@ -48,7 +44,7 @@ const cmdItems = allPosts.map((p) => ({
       <header class="post-head">
         <div class="post-meta">
           <span>{fmtDate(post.data.date)}</span>
-          <span class="tag">{post.data.tag}</span>
+          <span class="tag">{post.data.tags[0]}</span>
           <span>{post.data.reading}</span>
         </div>
         <h1 class="post-title">{post.data.title}</h1>

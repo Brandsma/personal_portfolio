@@ -1,6 +1,9 @@
-/** '2024-03-15' → '15 mar 2024' (en-GB, lowercase) */
+/** '2026-08-10' → '10 Aug 2026' */
 export function fmtDate(s: string): string {
-  return new Date(s)
-    .toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-    .toLowerCase();
+  return new Date(s).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
 }
