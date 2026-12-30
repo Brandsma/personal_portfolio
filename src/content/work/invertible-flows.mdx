@@ -21,7 +21,7 @@ This scene captures the essence of **[hydrodynamic imaging](https://en.wikipedia
 
 The experimental setup is simple. Eight optical sensors are arranged in a line across the bottom of a virtual pool, each 50 millimeters apart, creating a 400-millimeter sensing array. Above them, a sphere follows several trajectories, including straight, curved, and zigzag paths.
 
-![example-environment.png](https://i.postimg.cc/7hyk32nG/example-environment.png)
+![example-environment.png](../../assets/example-environment.png)
 
 As the sphere moves, it creates predictable disturbances in the water that follow **[potential flow theory](https://en.wikipedia.org/wiki/Potential_flow)**. Each movement generates a distinct flow signature that the sensors can detect.
 
@@ -145,7 +145,7 @@ A small, fast sphere close to the sensors (small $a$, large $\lVert\vec{W}\rVert
 
 > ⚠️ **The Fundamental Challenge**: Inverse problems are like trying to figure out what someone looks like from their shadow. Multiple different shapes can cast very similar shadows, especially when the shadow is blurry or distorted.
 
-![ill-posed-forward-v-backward.png](https://i.postimg.cc/RF5qNqyh/ill-posed-forward-v-backward.png)
+![ill-posed-forward-v-backward.png](../../assets/ill-posed-forward-v-backward.png)
 
 Real sensors add another layer of complexity: noise. The measured velocities include random error:
 
@@ -293,7 +293,7 @@ $$
 \frac{\partial v_x}{\partial x} + \frac{\partial v_y}{\partial y} + \frac{3(W_xx + W_yy)}{(x^2 + y^2)^{(5/2)}} = 0
 $$
 
-![PINN-schematic.png](https://i.postimg.cc/Nj2gmB1H/PINN-schematic.png)
+![PINN-schematic.png](../../assets/pinn-schematic.png)
 The image shows a Physics-informed neural network where on the left side, we make use of a "regular" neural network. On the right side we then enhance it with the error that derives from a partial differential equation. This physical law becomes an additional "loss term" during training:
 
 ```python

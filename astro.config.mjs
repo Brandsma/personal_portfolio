@@ -29,11 +29,7 @@ export default defineConfig({
   compressHTML: true,
   integrations: [mdx()],
   image: {
-    remotePatterns: [
-      { protocol: 'https', hostname: 'i.imgur.com' },
-      { protocol: 'https', hostname: 'i.postimg.cc' },
-      { protocol: 'https', hostname: 'postimg.cc' },
-    ],
+    remotePatterns: [{ protocol: 'https', hostname: 'i.imgur.com' }],
   },
   markdown: {
     shikiConfig: {
