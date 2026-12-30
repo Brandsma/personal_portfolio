@@ -21,6 +21,11 @@ function rehypeRemovePreTabindex() {
 export default defineConfig({
   site: 'https://abebrandsma.com',
   output: 'static',
+  trailingSlash: 'always',
+  redirects: {
+    '/posts/': '/archive/',
+    '/work/': '/archive/',
+  },
   compressHTML: true,
   integrations: [mdx()],
   image: {

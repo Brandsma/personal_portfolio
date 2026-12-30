@@ -1,0 +1,88 @@
+---
+import Base from '../layouts/Base.astro';
+import { getEntries, type Entry } from '../lib/entries';
+import { fmtDate } from '../lib/format';
+
+const entries = await getEntries();
+const year = (e: Entry) => e.data.date.slice(0, 4);
+const years = [...new Set(entries.map(year))];
+
+const dayMonth = (e: Entry) =>
+  e.data.dateLabel ? '' : fmtDate(e.data.date).split(' ').slice(0, 2).join(' ');
+// A span of years says more than the heading it sits under, so it joins the title.
+const title = ({ data }: Entry) =>
+  data.dateLabel?.includes('–') ? `${data.title}, ${data.dateLabel}` : data.title;
+---
+
+<Base title="Archive" description="Everything on this site, by year.">
+  <main>
+    <div class="head">
+      <h1 class="label">Archive</h1>
+      <span class="meta">{entries.length} things, {years.at(-1)} to {years[0]}</span>
+    </div>
+    {
+      years.map((y) => (
+        <section>
+          <h2>{y}</h2>
+          <ul>
+            {entries
+              .filter((e) => year(e) === y)
+              .map((e) => (
+                <li>
+                  <span class="meta day">{dayMonth(e)}</span>
+                  <a href={e.href}>{title(e)}</a>
+                  <span class="meta">{e.data.tags.join(', ')}</span>
+                </li>
+              ))}
+          </ul>
+        </section>
+      ))
+    }
+  </main>
+</Base>
+
+<style>
+  main {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    padding: 20px var(--gutter) 32px;
+  }
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+  }
+  h2 {
+    margin: 0 0 8px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--ink);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+  }
+  ul {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 12px;
+  }
+  .day {
+    flex: 0 0 52px;
+    font-variant-numeric: tabular-nums;
+  }
+  a {
+    flex: 1 1 320px;
+    min-width: 0;
+    font-weight: 500;
+  }
+</style>

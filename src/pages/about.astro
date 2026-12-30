@@ -1,0 +1,75 @@
+---
+import Base from '../layouts/Base.astro';
+import { EMAIL, GITHUB, LINKEDIN } from '../lib/site';
+---
+
+<Base title="About" description="Abe Brandsma, a Dutch AI research engineer in Utrecht.">
+  <main>
+    <section>
+      <h1 class="label">About</h1>
+      <p>
+        I'm Abe, a Dutch AI research engineer in Utrecht. I work between research and production: I
+        follow recent ML research and build the infrastructure that turns a promising idea into
+        something engineers will accept.
+      </p>
+      <p>
+        Outside work I design games: <strong>board games</strong> and <strong>digital ones</strong>,
+        the latter mostly at weekend game jams.
+      </p>
+      <p class="more">
+        The rest of the too-many list: cooking, baking (mostly bread), guitar, amateur woodworking,
+        fitness, running, reading about the history of science and tinkering with home-lab hardware.
+      </p>
+    </section>
+    <section>
+      <h2 class="label">Contact</h2>
+      <p>Email is the best way to reach me. Short notes preferred.</p>
+      <div class="links">
+        <a href={EMAIL}>email</a>
+        <a href={GITHUB}>github</a>
+        <a href={LINKEDIN}>linkedin</a>
+      </div>
+      <p class="meta">Résumé on request.</p>
+    </section>
+  </main>
+</Base>
+
+<style>
+  main {
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+    max-width: 640px;
+    padding: 24px var(--gutter) 36px;
+    line-height: 1.5;
+  }
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .label {
+    padding-bottom: 6px;
+    border-bottom: 2px solid var(--ink);
+  }
+  p {
+    margin: 0;
+    text-wrap: pretty;
+  }
+  strong {
+    font-weight: 600;
+  }
+  .more {
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+  }
+  .links a {
+    font-weight: 500;
+    text-decoration: underline;
+  }
+</style>
