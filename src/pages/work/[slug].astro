@@ -1,54 +1,17 @@
 ---
-import Base from '../../layouts/Base.astro';
-import MdImage from '../../components/MdImage.astro';
 import { getCollection } from 'astro:content';
+import MdImage from '../../components/MdImage.astro';
+import Post from '../../layouts/Post.astro';
 
 export async function getStaticPaths() {
-  const items = await getCollection('work');
-  return items.map((item) => ({ params: { slug: item.slug } }));
+  const entries = await getCollection('work');
+  return entries.map((entry) => ({ params: { slug: entry.slug }, props: { entry } }));
 }
 
-const { slug } = Astro.params;
-const allWork = await getCollection('work');
-const item = allWork.find((w) => w.slug === slug);
-if (!item) return Astro.redirect('/');
-
-const { Content } = await item.render();
-
-const cmdItems = [
-  ...allWork.map((w) => ({ kind: 'work', title: w.data.title, href: `/work/${w.slug}` })),
-  { kind: 'page', title: 'home', href: '/' },
-];
+const { entry } = Astro.props;
+const { Content } = await entry.render();
 ---
 
-<Base title={`${item.data.title} · abe brandsma`} description={item.data.deck}>
-  <main class="work-wrap">
-    <div class="crumbs reveal d1">
-      <a href="/">~</a><span class="sep">/</span>
-      <a href="/#work">work</a><span class="sep">/</span>
-      <span class="dim">{slug}</span>
-    </div>
-
-    <article class="reveal d2">
-      <div class="work-head">
-        <div class="work-meta">
-          <span class="stat">{item.data.dateLabel}</span>
-          <span class="tag">{item.data.tags[0]}</span>
-          <span>{item.data.tags.join(', ')}</span>
-        </div>
-        <h1 class="work-title">{item.data.title}</h1>
-        <div class="dim" style="font-size:12.5px;margin-top:.4rem">{item.data.deck}</div>
-      </div>
-
-      <div class="work-body">
-        <Content components={{ img: MdImage }} />
-      </div>
-
-      <div style="margin-top:2.5rem">
-        <a href="/#work" style="font-family:var(--mono);font-size:13px;color:var(--ink-2)"
-          >← back to work</a
-        >
-      </div>
-    </article>
-  </main>
-</Base>
+<Post entry={entry}>
+  <Content components={{ img: MdImage }} />
+</Post>

@@ -5,6 +5,7 @@
   gap: 16px;
   font-size: 17px;
   line-height: 1.6;
+  max-width: var(--text);
 }
 .prose > * {
   margin: 0;
@@ -12,7 +13,7 @@
   min-width: 0;
 }
 /* These span reading column + margin. */
-.prose > .row,
+.prose:has(> .wide),
 .prose > .wide {
   max-width: none;
 }
@@ -56,6 +57,7 @@
   display: block;
   max-width: 100%;
   height: auto;
+  cursor: zoom-in;
 }
 .prose iframe {
   display: block;
@@ -108,34 +110,11 @@ figcaption p {
   color: var(--ink);
   font-weight: 600;
 }
-.scroll-x {
-  overflow-x: auto;
-}
-
-/* Numbered equation */
-.eq .row-main {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 10px 0;
-}
-.eq-math {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: auto hidden;
-  padding-left: 20px;
-}
-.eq-n {
-  color: var(--muted);
-  font-size: 14px;
-}
-.eq .katex-display {
+/* Maths */
+.prose .katex-display {
   margin: 0;
-  padding: 2px 0;
-  text-align: left;
-}
-.eq .katex-display > .katex {
-  text-align: left;
+  padding: 6px 0;
+  overflow: auto hidden;
 }
 .prose .katex {
   font-size: 1.06em;
@@ -157,34 +136,7 @@ figcaption p {
   font-family: var(--sans);
 }
 
-/* Data table */
-.data {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 15px;
-  line-height: 1.4;
-}
-.data th,
-.data td {
-  padding: 8px 0 8px 12px;
-  border-bottom: 1px solid var(--hairline);
-  text-align: right;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.data :is(th, td):first-child {
-  padding-left: 0;
-  text-align: left;
-}
-.data thead th {
-  border-top: 2px solid var(--ink);
-  border-bottom-color: var(--ink);
-  font-weight: 600;
-}
-.data tbody th {
-  font-weight: 400;
-}
-/* Tables written in Markdown get the same look. */
+/* Tables */
 .prose > table {
   width: 100%;
   border-collapse: collapse;

@@ -11,6 +11,8 @@ links:
     href: 'https://github.com/Brandsma/PI-INN-Hydrodynamic-Imaging'
 ---
 
+import LateralLineSim from '../../components/post/LateralLineSim.astro';
+
 > **Note** _The work presented here is an attempt at making a difficult topic easily understandable and does not represent proper scientific rigour in every aspect. For scientific rigour, I would like to refer you to the [original thesis](https://drive.google.com/file/d/1uPJ5zROuia0zzh2L6LjGPVb0thmao_Tc/view?usp=sharing)._
 
 A project where I spent the better part of a year researching fish, physics, and neural network architectures. The setup is a small sphere moving through water while an array of eight sensors on the bottom records flow disturbances created by the moving object.
@@ -22,6 +24,8 @@ The experimental setup is simple. Eight optical sensors are arranged in a line a
 ![example-environment.png](https://i.postimg.cc/7hyk32nG/example-environment.png)
 
 As the sphere moves, it creates predictable disturbances in the water that follow **[potential flow theory](https://en.wikipedia.org/wiki/Potential_flow)**. Each movement generates a distinct flow signature that the sensors can detect.
+
+<LateralLineSim />
 
 ## Understanding Potential Flow: The Invisible Architecture of Moving Water
 
