@@ -1,137 +1,58 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
-test.describe('Command palette', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.goto('/');
-  });
+const palette = (page: Page) => page.locator('#palette');
+const options = (page: Page) => palette(page).locator('[role="option"]:not([hidden])');
 
-  test('command palette is hidden by default', async ({ page }) => {
-    const cmd = page.locator('#cmd');
-    await expect(cmd).toHaveAttribute('aria-hidden', 'true');
-    await expect(cmd).not.toHaveClass(/open/);
-  });
+test.beforeEach(async ({ page }) => {
+  await page.goto('/');
+});
 
-  test('opens with / key', async ({ page }) => {
-    await page.keyboard.press('/');
-    const cmd = page.locator('#cmd');
-    await expect(cmd).toHaveClass(/open/);
-    await expect(cmd).toHaveAttribute('aria-hidden', 'false');
-  });
-
-  test('opens with Ctrl+K', async ({ page }) => {
-    await page.keyboard.press('Control+k');
-    const cmd = page.locator('#cmd');
-    await expect(cmd).toHaveClass(/open/);
-  });
-
-  test('input is focused when opened', async ({ page }) => {
-    await page.keyboard.press('/');
-    const input = page.locator('#cmd-input');
-    await expect(input).toBeFocused();
-  });
-
-  test('shows results when opened', async ({ page }) => {
-    await page.keyboard.press('/');
-    const results = page.locator('#cmd-results .item');
-    const count = await results.count();
-    expect(count).toBeGreaterThan(0);
-  });
-
-  test('first result is selected by default', async ({ page }) => {
-    await page.keyboard.press('/');
-    const firstItem = page.locator('#cmd-results .item').first();
-    await expect(firstItem).toHaveClass(/sel/);
-  });
-
-  test('closes with Escape', async ({ page }) => {
-    await page.keyboard.press('/');
-    await expect(page.locator('#cmd')).toHaveClass(/open/);
-
+for (const key of ['/', 'Control+k'])
+  test(`${key} opens it with the box focused, Escape closes it`, async ({ page }) => {
+    await expect(palette(page)).toBeHidden();
+    await page.keyboard.press(key);
+    await expect(palette(page)).toBeVisible();
+    await expect(palette(page).locator('input')).toBeFocused();
     await page.keyboard.press('Escape');
-    await expect(page.locator('#cmd')).not.toHaveClass(/open/);
-    await expect(page.locator('#cmd')).toHaveAttribute('aria-hidden', 'true');
+    await expect(palette(page)).toBeHidden();
   });
 
-  test('closes when clicking backdrop', async ({ page }) => {
-    await page.keyboard.press('/');
-    await expect(page.locator('#cmd')).toHaveClass(/open/);
+test('a click on the backdrop closes it', async ({ page }) => {
+  await page.keyboard.press('/');
+  await page.mouse.click(5, 5);
+  await expect(palette(page)).toBeHidden();
+});
 
-    // Click the cmd overlay itself (the backdrop)
-    await page.locator('#cmd').click({ position: { x: 10, y: 10 } });
-    await expect(page.locator('#cmd')).not.toHaveClass(/open/);
-  });
+test('arrows move the selection and wrap around', async ({ page }) => {
+  await page.keyboard.press('/');
+  await expect(options(page).first()).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowDown');
+  await expect(options(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await expect(options(page).last()).toHaveAttribute('aria-selected', 'true');
+});
 
-  test('typing filters results', async ({ page }) => {
-    await page.keyboard.press('/');
-    const initialCount = await page.locator('#cmd-results .item').count();
+test('typing narrows the list and Enter goes there', async ({ page }) => {
+  await page.keyboard.press('/');
+  await page.keyboard.type('scrlls');
+  await expect(options(page)).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL('/work/dss-handwriting/');
+});
 
-    // Type something specific that should narrow results
-    await page.locator('#cmd-input').fill('about');
-    const filteredCount = await page.locator('#cmd-results .item').count();
-    expect(filteredCount).toBeLessThanOrEqual(initialCount);
-    expect(filteredCount).toBeGreaterThan(0);
-  });
+test('stays closed while typing in the filter', async ({ page }) => {
+  await page.locator('#filter-open').click();
+  await page.keyboard.type('a/b');
+  await expect(palette(page)).toBeHidden();
+  await expect(page.locator('#filter-q')).toHaveValue('a/b');
+});
 
-  test('arrow down moves selection', async ({ page }) => {
-    await page.keyboard.press('/');
-    const items = page.locator('#cmd-results .item');
-    const count = await items.count();
-    if (count < 2) return;
-
-    await expect(items.first()).toHaveClass(/sel/);
-    await page.keyboard.press('ArrowDown');
-    await expect(items.first()).not.toHaveClass(/sel/);
-    await expect(items.nth(1)).toHaveClass(/sel/);
-  });
-
-  test('arrow up moves selection up', async ({ page }) => {
-    await page.keyboard.press('/');
-    const items = page.locator('#cmd-results .item');
-    const count = await items.count();
-    if (count < 2) return;
-
-    // Move down then up
-    await page.keyboard.press('ArrowDown');
-    await expect(items.nth(1)).toHaveClass(/sel/);
-    await page.keyboard.press('ArrowUp');
-    await expect(items.first()).toHaveClass(/sel/);
-  });
-
-  test('Enter navigates to selected item', async ({ page }) => {
-    await page.keyboard.press('/');
-    const firstItem = page.locator('#cmd-results .item').first();
-    const href = await firstItem.getAttribute('data-href');
-    expect(href).toBeTruthy();
-
-    await page.keyboard.press('Enter');
-    // Should navigate — URL should change
-    await page.waitForURL((url) => url.pathname !== '/');
-  });
-
-  test('results show kind labels (work, writing, page)', async ({ page }) => {
-    await page.keyboard.press('/');
-    const kinds = page.locator('#cmd-results .item .kind');
-    const count = await kinds.count();
-    expect(count).toBeGreaterThan(0);
-
-    // Collect all kind texts
-    const kindTexts = new Set<string>();
-    for (let i = 0; i < count; i++) {
-      const text = await kinds.nth(i).textContent();
-      kindTexts.add(text!.trim());
-    }
-    // Should have at least work and page kinds
-    expect(kindTexts.has('work') || kindTexts.has('writing') || kindTexts.has('page')).toBe(true);
-  });
-
-  test('does not open when typing in input field', async ({ page }) => {
-    // Focus the contact form email input first
-    const emailInput = page.locator('#f-email');
-    await emailInput.scrollIntoViewIfNeeded();
-    await emailInput.focus();
-    await page.keyboard.press('/');
-
-    // Command palette should NOT open
-    await expect(page.locator('#cmd')).not.toHaveClass(/open/);
-  });
+test('Escape in the palette leaves an open filter alone', async ({ page }) => {
+  await page.locator('#filter-open').click();
+  await page.locator('#filter-close').focus();
+  await page.keyboard.press('/');
+  await page.keyboard.press('Escape');
+  await expect(palette(page)).toBeHidden();
+  await expect(page.locator('#filter')).toBeVisible();
 });

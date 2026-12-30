@@ -1,0 +1,15 @@
+---
+/** Figure with its caption in the margin (slot "caption"). `aside` sits above the caption. */
+interface Props {
+  label: string;
+}
+const { label } = Astro.props;
+---
+
+<figure class="row fig">
+  <div class="row-main"><slot /></div>
+  <div class="row-note">
+    <slot name="aside" />
+    <figcaption><strong>{label}.</strong> <slot name="caption" /></figcaption>
+  </div>
+</figure>

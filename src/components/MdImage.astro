@@ -1,12 +1,20 @@
 ---
 import { Image } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
 
 interface Props {
-  src: string;
+  /** A URL, or a file from src/assets */
+  src: string | ImageMetadata;
   alt?: string;
 }
 
 const { src, alt = '' } = Astro.props;
 ---
 
-<Image src={src} alt={alt} inferSize loading="lazy" decoding="async" />
+{
+  typeof src === 'string' ? (
+    <Image src={src} alt={alt} inferSize loading="lazy" decoding="async" />
+  ) : (
+    <Image src={src} alt={alt} loading="lazy" decoding="async" />
+  )
+}

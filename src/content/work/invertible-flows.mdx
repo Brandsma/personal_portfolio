@@ -1,12 +1,17 @@
 ---
-title: 'physics-informed invertible neural networks for hydrodynamic imaging'
-year: '2023'
-tag: 'research'
-venue: 'msc thesis'
-note: 'inverse problems · normalizing flows · pdes'
-order: 1
-featured: true
+title: 'Physics-informed invertible neural networks for hydrodynamic imaging'
+date: '2023-04-12'
+dateLabel: 'Apr 2023'
+tags: ['academic', 'physics-ml']
+deck: 'A sphere moves through water and eight sensors feel it pass. Can a neural network work out where it is, how fast it goes and how big it is?'
+links:
+  - label: 'thesis (pdf)'
+    href: 'https://drive.google.com/file/d/1uPJ5zROuia0zzh2L6LjGPVb0thmao_Tc/view'
+  - label: 'code'
+    href: 'https://github.com/Brandsma/PI-INN-Hydrodynamic-Imaging'
 ---
+
+import LateralLineSim from '../../components/post/LateralLineSim.astro';
 
 > **Note** _The work presented here is an attempt at making a difficult topic easily understandable and does not represent proper scientific rigour in every aspect. For scientific rigour, I would like to refer you to the [original thesis](https://drive.google.com/file/d/1uPJ5zROuia0zzh2L6LjGPVb0thmao_Tc/view?usp=sharing)._
 
@@ -16,9 +21,11 @@ This scene captures the essence of **[hydrodynamic imaging](https://en.wikipedia
 
 The experimental setup is simple. Eight optical sensors are arranged in a line across the bottom of a virtual pool, each 50 millimeters apart, creating a 400-millimeter sensing array. Above them, a sphere follows several trajectories, including straight, curved, and zigzag paths.
 
-![example-environment.png](https://i.postimg.cc/7hyk32nG/example-environment.png)
+![example-environment.png](../../assets/example-environment.png)
 
 As the sphere moves, it creates predictable disturbances in the water that follow **[potential flow theory](https://en.wikipedia.org/wiki/Potential_flow)**. Each movement generates a distinct flow signature that the sensors can detect.
+
+<LateralLineSim />
 
 ## Understanding Potential Flow: The Invisible Architecture of Moving Water
 
@@ -28,7 +35,7 @@ This adjustment follows strict rules. Water is treated as incompressible, the fl
 
 In three dimensions around the moving sphere, streamlines wrap around the object, squeeze together near its widest section, and spread apart elsewhere. These streamlines carry information: density indicates flow speed, direction indicates motion, and the overall pattern relates to object size.
 
-> ⚡ **Key Insight**: Fish infer nearby objects from changes in local flow patterns measured by the lateral line.
+> **Key Insight**: Fish infer nearby objects from changes in local flow patterns measured by the lateral line.
 
 When the sphere moves through the pool, it creates patterns governed by mathematical laws. A central concept is the **[velocity potential](https://en.wikipedia.org/wiki/Velocity_potential)**, a scalar function φ(x,y,z) that describes the flow around the sphere.
 
@@ -136,9 +143,9 @@ $$
 
 A small, fast sphere close to the sensors (small $a$, large $\lVert\vec{W}\rVert$, small $d$) might create exactly the same signal as a large, slow sphere further away (large a, small $\lVert\vec{W}\rVert$, large $d$). This is the fundamental ambiguity that makes inverse problems so challenging.
 
-> ⚠️ **The Fundamental Challenge**: Inverse problems are like trying to figure out what someone looks like from their shadow. Multiple different shapes can cast very similar shadows, especially when the shadow is blurry or distorted.
+> **The Fundamental Challenge**: Inverse problems are like trying to figure out what someone looks like from their shadow. Multiple different shapes can cast very similar shadows, especially when the shadow is blurry or distorted.
 
-![ill-posed-forward-v-backward.png](https://i.postimg.cc/RF5qNqyh/ill-posed-forward-v-backward.png)
+![ill-posed-forward-v-backward.png](../../assets/ill-posed-forward-v-backward.png)
 
 Real sensors add another layer of complexity: noise. The measured velocities include random error:
 
@@ -211,7 +218,7 @@ def coupling_layer_inverse(y1, y2, scale_net, translation_net):
     return x1, x2
 ```
 
-> 🔄 **Invertibility**: Half of the input passes through unchanged while the other half undergoes a designed transformation. Because the transformation is known, the inverse can be computed exactly.
+> **Invertibility**: Half of the input passes through unchanged while the other half undergoes a designed transformation. Because the transformation is known, the inverse can be computed exactly.
 
 Half of the input passes through unchanged, while the other half undergoes an [affine transformation](https://en.wikipedia.org/wiki/Affine_transformation) (scaling and translation) based on the unchanged half. Because affine transformations are easily invertible, we can always recover the original input exactly.
 
@@ -286,7 +293,7 @@ $$
 \frac{\partial v_x}{\partial x} + \frac{\partial v_y}{\partial y} + \frac{3(W_xx + W_yy)}{(x^2 + y^2)^{(5/2)}} = 0
 $$
 
-![PINN-schematic.png](https://i.postimg.cc/Nj2gmB1H/PINN-schematic.png)
+![PINN-schematic.png](../../assets/pinn-schematic.png)
 The image shows a Physics-informed neural network where on the left side, we make use of a "regular" neural network. On the right side we then enhance it with the error that derives from a partial differential equation. This physical law becomes an additional "loss term" during training:
 
 ```python
@@ -314,7 +321,7 @@ def physics_loss(x, y, v_x, v_y, W_x, W_y):
     return tf.reduce_mean(tf.square(residual))
 ```
 
-> 🧠 **Physics as Teacher**: The network learns from examples and from the governing physical laws.
+> **Physics as Teacher**: The network learns from examples and from the governing physical laws.
 
 The network is trained to fit data while respecting fluid-dynamics constraints.
 
@@ -428,7 +435,7 @@ $$
 
 The data fitting term tries to match noisy observations, while the physics term enforces clean mathematical relationships. When noise is large, these objectives conflict because the noisy data no longer satisfies the physical constraints. The optimization process then balances two competing targets, which can lead to weaker solutions.
 
-> ⚖️ **The Physics-Noise Trade-off**: With cleaner data, physics constraints improve training. With noisier data, those constraints can reduce fit quality.
+> **The Physics-Noise Trade-off**: With cleaner data, physics constraints improve training. With noisier data, those constraints can reduce fit quality.
 
 This can be seen mathematically. If our true signal follows the physics constraint $f(x,y) = 0$, but our noisy measurements satisfy $f(x,y) = \epsilon$ where $\epsilon$ is the noise contribution, then enforcing $f(x,y) = 0$ actually pulls us away from the best fit to the noisy data.
 

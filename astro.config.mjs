@@ -21,24 +21,21 @@ function rehypeRemovePreTabindex() {
 export default defineConfig({
   site: 'https://abebrandsma.com',
   output: 'static',
+  trailingSlash: 'always',
+  redirects: {
+    '/posts/': '/archive/',
+    '/work/': '/archive/',
+  },
   compressHTML: true,
   integrations: [mdx()],
   image: {
-    remotePatterns: [
-      { protocol: 'https', hostname: 'i.imgur.com' },
-      { protocol: 'https', hostname: 'i.postimg.cc' },
-      { protocol: 'https', hostname: 'postimg.cc' },
-    ],
+    remotePatterns: [{ protocol: 'https', hostname: 'i.imgur.com' }],
   },
   markdown: {
-    remarkPlugins: [remarkMath],
-    rehypePlugins: [
-      rehypeKatex,
-      rehypeRemovePreTabindex,
-      [rehypeExternalLinks, { target: '_blank', rel: [] }],
-    ],
-  },
-  mdx: {
+    shikiConfig: {
+      themes: { light: 'github-light-default', dark: 'github-dark-default' },
+      defaultColor: false, // colours come from post.css, per theme
+    },
     remarkPlugins: [remarkMath],
     rehypePlugins: [
       rehypeKatex,

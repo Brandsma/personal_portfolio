@@ -1,0 +1,38 @@
+:root {
+  --ground: #f2f3f5; /* page */
+  --ink: #16181d; /* text, strong rules */
+  --muted: #555b66; /* metadata, captions, notes: 6.1:1 on --ground */
+  --hairline: #c9ccd1; /* table rows, chart grid, code border */
+  --surface: #ffffff; /* inputs, menus, code, figure panel */
+  --bar: #16181d; /* the bar */
+  --on-ink: #ffffff; /* text on the bar */
+  --accent: #ffd43b; /* the square in the bar, the sphere. Never text */
+  --data-1: #1f4fa8; /* chart series 1 */
+  --data-2: #b8450a; /* chart series 2 */
+
+  --sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  --page: 960px; /* bar and every page */
+  --gutter: 12px;
+  --text: 636px; /* reading column */
+  --note-gap: 32px; /* between reading column and margin notes */
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --ground: #131519;
+  --ink: #e6e8ec;
+  --muted: #a1a7b3;
+  --hairline: #363a43;
+  --surface: #1c1f25;
+  --bar: #262a32;
+  --data-1: #7fa8f5;
+  --data-2: #f0955a;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}

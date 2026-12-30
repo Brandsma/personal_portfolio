@@ -1,0 +1,176 @@
+---
+import '../styles/post.css';
+import Base from './Base.astro';
+import { getEntries, type Entry } from '../lib/entries';
+import { fmtDate } from '../lib/format';
+
+interface Props {
+  entry: Pick<Entry, 'collection' | 'slug' | 'data'>;
+}
+
+const { collection, slug, data } = Astro.props.entry;
+const entries = await getEntries();
+const at = entries.findIndex((e) => e.collection === collection && e.slug === slug);
+const neighbours = [
+  { label: 'newer', entry: entries[at - 1] },
+  { label: 'older', entry: entries[at + 1] },
+].filter(({ entry }) => entry);
+---
+
+<Base title={data.title} description={data.deck}>
+  <link
+    slot="head"
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/katex@0.16.45/dist/katex.min.css"
+    crossorigin="anonymous"
+  />
+  <main>
+    <header>
+      <p class="meta">
+        {
+          [
+            data.dateLabel ?? fmtDate(data.date),
+            data.tags.join(', '),
+            data.reading && `${data.reading} read`,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        }
+      </p>
+      <h1>{data.title}</h1>
+      <p class="deck">{data.deck}</p>
+      {
+        data.links.length > 0 && (
+          <p class="links">
+            {data.links.map((link) => (
+              <a href={link.href}>{link.label}</a>
+            ))}
+          </p>
+        )
+      }
+    </header>
+    <article class="prose"><slot /></article>
+    <nav aria-label="More posts">
+      {
+        neighbours.map(({ label, entry }) => (
+          <a href={entry.href} data-nav={label}>
+            <span class="side">{label}</span>
+            <span class="title">{entry.data.title}</span>
+          </a>
+        ))
+      }
+      <a class="all" href="/archive/">full archive</a>
+    </nav>
+  </main>
+  <dialog id="zoom" aria-label="Image"><img alt="" /></dialog>
+</Base>
+
+<style>
+  main {
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+    padding: 28px var(--gutter) 40px;
+  }
+  header {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-width: var(--text);
+  }
+  header p {
+    margin: 0;
+  }
+  h1 {
+    margin: 0;
+    font-size: 30px;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  .deck {
+    color: var(--muted);
+    font-size: 17px;
+    text-wrap: pretty;
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    font-size: 14px;
+  }
+  .links a {
+    text-decoration: underline;
+  }
+  article {
+    padding-top: 24px;
+    border-top: 2px solid var(--ink);
+  }
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    max-width: var(--text);
+    padding-top: 12px;
+    border-top: 2px solid var(--ink);
+    font-size: 14px;
+  }
+  nav a {
+    flex: 1 1 200px;
+  }
+  nav span {
+    display: block;
+  }
+  .title {
+    font-weight: 500;
+  }
+  .side,
+  nav .all {
+    color: var(--muted);
+  }
+  nav .all {
+    flex: none;
+    align-self: flex-end;
+  }
+  #zoom {
+    max-width: none;
+    max-height: none;
+    padding: 0;
+    background: none;
+    border: 0;
+    cursor: zoom-out;
+  }
+  #zoom::backdrop {
+    background: rgb(0 0 0 / 80%);
+  }
+  #zoom img {
+    display: block;
+    background: #fff;
+    max-width: 95vw;
+    max-height: 95vh;
+  }
+</style>
+
+<script>
+  const zoom = document.getElementById('zoom') as HTMLDialogElement;
+  const zoomed = zoom.querySelector('img')!;
+  document.querySelector('.prose')!.addEventListener('click', (e) => {
+    if (!(e.target instanceof HTMLImageElement)) return;
+    zoomed.src = e.target.src;
+    zoomed.alt = e.target.alt;
+    zoom.showModal();
+  });
+  zoom.addEventListener('click', () => zoom.close());
+
+  // Only while nothing has focus, so sliders and scrolling boxes keep their arrow keys.
+  document.addEventListener('keydown', (e) => {
+    if (e.target !== document.body || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (document.querySelector('dialog[open]')) return;
+    const go = (side: string) =>
+      document.querySelector<HTMLAnchorElement>(`[data-nav="${side}"]`)?.click();
+    if (e.key === 'h' || e.key === 'ArrowLeft') go('newer');
+    if (e.key === 'l' || e.key === 'ArrowRight') go('older');
+    if (e.key === 'Escape') location.href = '/';
+  });
+</script>

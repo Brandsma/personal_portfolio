@@ -1,0 +1,229 @@
+---
+/** Filters the rows of #entries by text and tags. A closed filter is an empty filter. */
+import type { Entry } from '../lib/entries';
+
+interface Props {
+  entries: Entry[];
+}
+
+const counts = new Map<string, number>();
+for (const tag of Astro.props.entries.flatMap((e) => e.data.tags))
+  counts.set(tag, (counts.get(tag) ?? 0) + 1);
+const tags = [...counts].sort(([a, m], [b, n]) => n - m || a.localeCompare(b));
+---
+
+<div class="filter needs-js">
+  <button id="filter-open" type="button" aria-expanded="false" aria-controls="filter">
+    <svg
+      aria-hidden="true"
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+    >
+      <circle cx="5" cy="5" r="3.5"></circle>
+      <path d="M7.8 7.8L11 11"></path>
+    </svg>
+    filter
+  </button>
+  <section id="filter" aria-label="Filter" hidden>
+    <label class="label" for="filter-q">Filter</label>
+    <input
+      id="filter-q"
+      type="text"
+      placeholder="type to filter, typos allowed"
+      autocomplete="off"
+      spellcheck="false"
+    />
+    <div class="tags">
+      <button id="filter-tags" type="button" aria-expanded="false" aria-controls="filter-menu">
+        <span>tags</span>
+        <svg
+          aria-hidden="true"
+          width="10"
+          height="6"
+          viewBox="0 0 10 6"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+        >
+          <path d="M1 1l4 4 4-4"></path>
+        </svg>
+      </button>
+      <div id="filter-menu" role="group" aria-label="Tags" hidden>
+        {
+          tags.map(([tag, count]) => (
+            <label>
+              <input type="checkbox" value={tag} autocomplete="off" />
+              <span>{tag}</span>
+              <span class="meta">{count}</span>
+            </label>
+          ))
+        }
+      </div>
+    </div>
+    <span class="meta" id="filter-count" aria-live="polite"></span>
+    <button id="filter-close" type="button">close</button>
+  </section>
+</div>
+
+<style>
+  .filter {
+    padding: 10px var(--gutter) 0;
+  }
+  button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid var(--ink);
+  }
+  #filter-open {
+    gap: 7px;
+    padding: 6px 10px;
+    background: none;
+    font-size: 13px;
+  }
+  #filter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+  #filter-q {
+    flex: 1 1 240px;
+    min-width: 0;
+    padding: 7px 10px;
+    background: var(--surface);
+    border: 1px solid var(--ink);
+  }
+  .tags {
+    position: relative;
+  }
+  #filter-tags {
+    padding: 7px 10px;
+    background: var(--surface);
+  }
+  #filter-menu {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 2;
+    width: 210px;
+    max-height: 280px;
+    margin-top: 4px;
+    padding: 4px 0;
+    overflow-y: auto;
+    background: var(--surface);
+    border: 1px solid var(--ink);
+  }
+  #filter-menu label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 10px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  #filter-menu label :nth-child(2) {
+    flex: 1;
+  }
+  #filter-menu input {
+    margin: 0;
+    accent-color: var(--ink);
+  }
+  #filter-close {
+    padding: 7px 0;
+    background: none;
+    border: 0;
+    font-size: 13px;
+    text-decoration: underline;
+  }
+  /* The row wraps here, so the button sits at the left edge. */
+  @media (max-width: 640px) {
+    #filter-menu {
+      right: auto;
+      left: 0;
+    }
+  }
+  @media (pointer: coarse) {
+    button,
+    #filter-q,
+    #filter-menu label {
+      min-height: 44px;
+    }
+    #filter-close {
+      min-width: 44px;
+      justify-content: center;
+    }
+  }
+</style>
+
+<script>
+  import { fuzzyMatch } from '../lib/fuzzy';
+
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  const openButton = $('filter-open');
+  const panel = $('filter');
+  const query = $<HTMLInputElement>('filter-q');
+  const tagsButton = $('filter-tags');
+  const menu = $('filter-menu');
+  const count = $('filter-count');
+  const list = $('entries');
+  const rows = [...list.querySelectorAll('li')];
+  const boxes = [...menu.querySelectorAll('input')];
+
+  function apply() {
+    const picked = boxes.filter((box) => box.checked).map((box) => box.value);
+    const active = query.value.trim() !== '' || picked.length > 0;
+    let shown = 0;
+    rows.forEach((row, i) => {
+      const tags: string[] = JSON.parse(row.dataset.tags!);
+      const show = active
+        ? picked.every((tag) => tags.includes(tag)) && fuzzyMatch(query.value, row.dataset.search!)
+        : i < Number(list.dataset.newest);
+      row.hidden = !show;
+      if (show) row.querySelector('.rank')!.textContent = `${++shown}.`;
+    });
+    $('empty').hidden = shown > 0;
+    count.textContent = active ? `${shown} of ${rows.length}` : '';
+    tagsButton.firstElementChild!.textContent = picked.length ? `tags (${picked.length})` : 'tags';
+  }
+
+  function showMenu(show: boolean) {
+    menu.hidden = !show;
+    tagsButton.setAttribute('aria-expanded', String(show));
+  }
+
+  function showFilter(show: boolean) {
+    panel.hidden = !show;
+    openButton.hidden = show;
+    openButton.setAttribute('aria-expanded', String(show));
+    (show ? query : openButton).focus();
+  }
+
+  function close() {
+    query.value = '';
+    boxes.forEach((box) => (box.checked = false));
+    showMenu(false);
+    apply();
+    showFilter(false);
+  }
+
+  openButton.addEventListener('click', () => showFilter(true));
+  $('filter-close').addEventListener('click', close);
+  tagsButton.addEventListener('click', () => showMenu(menu.hidden));
+  query.addEventListener('input', apply);
+  menu.addEventListener('change', apply);
+
+  document.addEventListener('click', (e) => {
+    if (!(e.target as Element).closest('.tags')) showMenu(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || panel.hidden || (e.target as Element).closest('dialog')) return;
+    if (menu.hidden) return close();
+    showMenu(false);
+    tagsButton.focus();
+  });
+</script>

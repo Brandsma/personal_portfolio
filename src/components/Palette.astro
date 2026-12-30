@@ -1,0 +1,127 @@
+---
+/** Jump to any page: / or Ctrl+K opens, arrows select, Enter goes. */
+import { getEntries } from '../lib/entries';
+
+const items = [
+  ...(await getEntries()).map((e) => ({
+    kind: e.collection === 'posts' ? 'writing' : 'work',
+    title: e.data.title,
+    href: e.href,
+    search: `${e.data.title} ${e.data.tags.join(' ')}`,
+  })),
+  { kind: 'page', title: 'front page', href: '/', search: 'front page home' },
+  { kind: 'page', title: 'full archive', href: '/archive/', search: 'full archive' },
+  { kind: 'page', title: 'about', href: '/about/', search: 'about contact email' },
+];
+---
+
+<dialog id="palette" aria-label="Go to page">
+  <input
+    type="text"
+    role="combobox"
+    aria-label="Search pages"
+    aria-expanded="true"
+    aria-controls="palette-list"
+    placeholder="go to…"
+    autocomplete="off"
+    spellcheck="false"
+  />
+  <div id="palette-list" role="listbox" aria-label="Pages">
+    {
+      items.map((item, i) => (
+        <a
+          id={`palette-${i}`}
+          role="option"
+          tabindex="-1"
+          href={item.href}
+          data-search={`${item.search} ${item.kind}`}
+        >
+          <span class="meta">{item.kind}</span>
+          <span>{item.title}</span>
+        </a>
+      ))
+    }
+  </div>
+</dialog>
+
+<style>
+  dialog {
+    width: min(560px, 100% - 2 * var(--gutter));
+    margin-top: 12vh;
+    padding: 0;
+    background: var(--surface);
+    border: 1px solid var(--ink);
+    color: var(--ink);
+  }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 40%);
+  }
+  input {
+    width: 100%;
+    padding: 11px 12px;
+    background: none;
+    border: 0;
+    border-bottom: 1px solid var(--ink);
+    outline: none;
+  }
+  [role='listbox'] {
+    max-height: 50vh;
+    overflow-y: auto;
+  }
+  a {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    padding: 7px 12px;
+  }
+  a .meta {
+    flex: 0 0 48px;
+  }
+  a[aria-selected='true'] {
+    background: var(--ground);
+    box-shadow: inset 3px 0 var(--ink);
+  }
+</style>
+
+<script>
+  import { fuzzyMatch } from '../lib/fuzzy';
+
+  const dialog = document.getElementById('palette') as HTMLDialogElement;
+  const input = dialog.querySelector('input')!;
+  const options = [...dialog.querySelectorAll('a')];
+  const visible = () => options.filter((option) => !option.hidden);
+  const selected = () => options.find((option) => option.ariaSelected === 'true');
+
+  function select(option: HTMLAnchorElement | undefined) {
+    for (const o of options) o.ariaSelected = String(o === option);
+    input.setAttribute('aria-activedescendant', option?.id ?? '');
+    option?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function search() {
+    for (const o of options) o.hidden = !fuzzyMatch(input.value, o.dataset.search!);
+    select(visible()[0]);
+  }
+
+  input.addEventListener('input', search);
+  dialog.addEventListener('click', (e) => {
+    if (e.target === dialog) dialog.close();
+  });
+  dialog.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') selected()?.click();
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const shown = visible();
+    const step = e.key === 'ArrowDown' ? 1 : -1;
+    select(shown[(shown.indexOf(selected()!) + step + shown.length) % shown.length]);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const shortcut = e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key === 'k');
+    if (!shortcut || dialog.open || (e.target as Element).closest('input, dialog')) return;
+    e.preventDefault();
+    input.value = '';
+    dialog.showModal();
+    search();
+  });
+</script>
