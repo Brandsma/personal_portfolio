@@ -1,82 +1,57 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('Homepage', () => {
-  test('has correct title', async ({ page }) => {
+const ENTRIES = 8;
+
+test.describe('Front page', () => {
+  test('has a title, a heading and the intro line', async ({ page }) => {
     await page.goto('/');
-    await expect(page).toHaveTitle(/abe brandsma/i);
+    await expect(page).toHaveTitle('Abe Brandsma');
+    await expect(page.locator('h1')).toHaveText('Abe Brandsma');
+    await expect(page.locator('.intro')).toContainText('AI Research Engineer and Enthusiast');
   });
 
-  test('displays hero section with name', async ({ page }) => {
+  test('lists essays and projects together, newest first', async ({ page }) => {
     await page.goto('/');
-    const heading = page.locator('h1');
-    await expect(heading).toContainText('abe brandsma');
+    const hrefs = await page
+      .locator('#entries a')
+      .evaluateAll((links) => links.map((a) => a.getAttribute('href')));
+    expect(hrefs.length).toBeGreaterThanOrEqual(ENTRIES);
+    expect(hrefs.slice(-ENTRIES)).toEqual([
+      '/posts/living-cities/',
+      '/work/graphrag/',
+      '/posts/time-to-do-nothing-again/',
+      '/work/tether-art/',
+      '/posts/incentives-of-ai/',
+      '/work/gamejam-projects/',
+      '/work/invertible-flows/',
+      '/work/dss-handwriting/',
+    ]);
   });
 
-  test('displays subtitle', async ({ page }) => {
+  test('j and k move through the titles and Enter opens one', async ({ page }) => {
     await page.goto('/');
-    const sub = page.locator('.sub');
-    await expect(sub).toContainText('ai research engineer');
-  });
-});
-
-test.describe('Selected work', () => {
-  test('shows a show-all-projects link under the work list', async ({ page }) => {
-    await page.goto('/');
-    const link = page.locator('#work .show-all a');
-    await expect(link).toBeVisible();
-    await expect(link).toContainText('show all projects');
-    await expect(link).toHaveAttribute('href', '/work/');
-  });
-
-  test('show-all link navigates to the all projects page', async ({ page }) => {
-    await page.goto('/');
-    await page.click('#work .show-all a');
-    await expect(page).toHaveURL(/\/work\/?$/);
-    await expect(page.locator('h2')).toContainText('all projects');
-  });
-});
-
-test.describe('Writing section', () => {
-  test('shows a show-all-writing link under the post list', async ({ page }) => {
-    await page.goto('/');
-    const link = page.locator('#writing .show-all a');
-    await expect(link).toBeVisible();
-    await expect(link).toContainText('show all writing');
-    await expect(link).toHaveAttribute('href', '/posts/');
-  });
-
-  test('show-all link navigates to the all writing page', async ({ page }) => {
-    await page.goto('/');
-    await page.click('#writing .show-all a');
-    await expect(page).toHaveURL(/\/posts\/?$/);
-    await expect(page.locator('h2')).toContainText('all writing');
+    const links = page.locator('#entries a');
+    await page.keyboard.press('j');
+    await expect(links.nth(0)).toBeFocused();
+    await page.keyboard.press('j');
+    await expect(links.nth(1)).toBeFocused();
+    await page.keyboard.press('k');
+    await expect(links.nth(0)).toBeFocused();
+    const href = await links.nth(0).getAttribute('href');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(href!);
   });
 });
 
-test.describe('Navigation', () => {
-  test('has working internal links', async ({ page }) => {
-    await page.goto('/');
-    // Check that there are links on the page
-    const links = page.locator('a[href]');
-    const count = await links.count();
-    expect(count).toBeGreaterThan(0);
-  });
+test.describe('Without JavaScript', () => {
+  test.use({ javaScriptEnabled: false });
 
-  test('about section exists', async ({ page }) => {
+  test('the list is readable and dead controls are gone', async ({ page }) => {
     await page.goto('/');
-    const aboutSection = page.locator('#about');
-    // If about section exists, it should be visible
-    if ((await aboutSection.count()) > 0) {
-      await expect(aboutSection).toBeVisible();
-    }
-  });
-});
-
-test.describe('Content sections', () => {
-  test('work section renders', async ({ page }) => {
-    await page.goto('/');
-    // Page should have content (not be empty/error)
-    const body = page.locator('body');
-    await expect(body).not.toBeEmpty();
+    await expect(page.locator('#entries li').first()).toBeVisible();
+    await expect(page.locator('#filter-open')).toBeHidden();
+    await expect(page.locator('#theme-toggle')).toBeHidden();
+    await page.goto('/archive/');
+    expect(await page.locator('main li').count()).toBeGreaterThanOrEqual(ENTRIES);
   });
 });

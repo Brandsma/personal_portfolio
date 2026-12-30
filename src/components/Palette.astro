@@ -70,6 +70,7 @@ const items = [
   }
   a {
     display: flex;
+    align-items: baseline;
     gap: 12px;
     padding: 7px 12px;
   }
@@ -78,7 +79,7 @@ const items = [
   }
   a[aria-selected='true'] {
     background: var(--ground);
-    text-decoration: underline;
+    box-shadow: inset 3px 0 var(--ink);
   }
 </style>
 

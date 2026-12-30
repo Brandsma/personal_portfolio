@@ -49,7 +49,14 @@
   border: 0;
   border-top: 1px solid var(--ink);
 }
+.prose li > p,
+.prose blockquote > * {
+  margin: 0;
+}
 .prose blockquote {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   padding-left: 20px;
   color: var(--muted);
 }
@@ -59,10 +66,15 @@
   height: auto;
   cursor: zoom-in;
 }
+/* Diagrams with a transparent background are drawn in black. */
+[data-theme='dark'] .prose img {
+  background: #fff;
+}
 .prose iframe {
   display: block;
   width: 100%;
   border: 0;
+  color-scheme: light; /* as inside the frame, or a dark page gives it a white backdrop */
 }
 .prose code {
   font-family: var(--mono);

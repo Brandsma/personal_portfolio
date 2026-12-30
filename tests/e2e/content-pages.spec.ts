@@ -1,79 +1,81 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('Work detail pages', () => {
-  test('/work/dss-handwriting renders correctly', async ({ page }) => {
-    await page.goto('/work/dss-handwriting');
-    await expect(page.locator('body')).not.toContainText('404');
-    // Should contain the title
-    const content = await page.textContent('body');
-    expect(content!.toLowerCase()).toContain('dead sea scrolls');
+const pages = [
+  '/posts/living-cities/',
+  '/posts/time-to-do-nothing-again/',
+  '/posts/incentives-of-ai/',
+  '/work/tether-art/',
+  '/work/graphrag/',
+  '/work/gamejam-projects/',
+  '/work/dss-handwriting/',
+  '/work/invertible-flows/',
+];
+
+for (const path of pages)
+  test(`${path} renders and fits a 360 px screen`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    const response = await page.goto(path);
+    expect(response!.status()).toBe(200);
+    await expect(page.locator('h1')).toHaveCount(1);
+    await expect(page.locator('.prose')).not.toBeEmpty();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
   });
 
-  test('/work/graphrag renders correctly', async ({ page }) => {
-    await page.goto('/work/graphrag');
-    await expect(page.locator('body')).not.toContainText('404');
-    const content = await page.textContent('body');
-    expect(content!.toLowerCase()).toContain('graph');
+test('unknown entries are a 404', async ({ page }) => {
+  for (const path of ['/posts/nope/', '/work/nope/'])
+    expect((await page.goto(path))!.status()).toBe(404);
+});
+
+test('newer and older follow the front page across both collections', async ({ page }) => {
+  await page.goto('/');
+  const hrefs = await page
+    .locator('#entries a')
+    .evaluateAll((links) => links.map((a) => a.getAttribute('href')!));
+  await page.goto(hrefs[0]);
+  await expect(page.locator('[data-nav="newer"]')).toHaveCount(0);
+  await expect(page.locator('[data-nav="older"]')).toHaveAttribute('href', hrefs[1]);
+  await page.keyboard.press('l');
+  await expect(page).toHaveURL(hrefs[1]);
+  await page.keyboard.press('ArrowLeft');
+  await expect(page).toHaveURL(hrefs[0]);
+});
+
+test('an image zooms on click and Escape closes it', async ({ page }) => {
+  await page.goto('/posts/time-to-do-nothing-again/');
+  const zoom = page.locator('#zoom');
+  await page.locator('.prose img').first().click();
+  await expect(zoom).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(zoom).toBeHidden();
+  await expect(page).toHaveURL('/posts/time-to-do-nothing-again/');
+});
+
+test.describe('sphere figure', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/work/invertible-flows/');
   });
 
-  test('/work/invertible-flows renders correctly', async ({ page }) => {
-    await page.goto('/work/invertible-flows');
-    await expect(page.locator('body')).not.toContainText('404');
-    const content = await page.textContent('body');
-    expect(content!.toLowerCase()).toContain('invertible');
+  test('arrow keys move the sphere without leaving the page', async ({ page }) => {
+    const sphere = page.locator('[data-sphere]');
+    await expect(sphere).toHaveAttribute('cx', '400');
+    await page.getByLabel('Position').press('ArrowRight');
+    await expect(sphere).toHaveAttribute('cx', '401');
+    await expect(page.locator('[data-out="x"]')).toHaveText('61 mm');
+    await expect(page).toHaveURL('/work/invertible-flows/');
   });
 
-  test('/work/gamejam-projects renders correctly', async ({ page }) => {
-    await page.goto('/work/gamejam-projects');
-    await expect(page.locator('body')).not.toContainText('404');
-  });
-
-  test('work pages have header navigation', async ({ page }) => {
-    await page.goto('/work/dss-handwriting');
-    const nav = page.locator('header nav');
-    await expect(nav).toBeVisible();
-    await expect(nav.locator('a[href="/#work"]')).toBeVisible();
-  });
-
-  test('work pages have brand link back to home', async ({ page }) => {
-    await page.goto('/work/dss-handwriting');
-    const brand = page.locator('a.brand');
-    await expect(brand).toBeVisible();
-    await expect(brand).toHaveAttribute('href', '/');
+  test('the mouse moves the sphere', async ({ page }) => {
+    await page.getByLabel('Position').click({ position: { x: 20, y: 22 } });
+    await expect(page.locator('[data-out="x"]')).toContainText('−');
   });
 });
 
-test.describe('Post detail pages', () => {
-  test('/posts/incentives-of-ai renders', async ({ page }) => {
-    await page.goto('/posts/incentives-of-ai');
-    await expect(page.locator('body')).not.toContainText('404');
-    const content = await page.textContent('body');
-    expect(content!.length).toBeGreaterThan(100);
-    expect(content!.toLowerCase()).toContain('ai');
-  });
+test.describe('sphere figure on a touch screen', () => {
+  test.use({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true });
 
-  test('post pages have header navigation', async ({ page }) => {
-    await page.goto('/posts/incentives-of-ai');
-    const nav = page.locator('header nav');
-    await expect(nav).toBeVisible();
-  });
-
-  test('post pages have proper HTML structure', async ({ page }) => {
-    await page.goto('/posts/incentives-of-ai');
-    // Should have html lang attribute
-    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
-    // Should have meta viewport
-    const viewport = page.locator('meta[name="viewport"]');
-    await expect(viewport).toHaveAttribute('content', /width=device-width/);
-  });
-
-  test('nonexistent post returns 404', async ({ page }) => {
-    const response = await page.goto('/posts/nonexistent-post-that-does-not-exist');
-    expect(response!.status()).toBe(404);
-  });
-
-  test('nonexistent work returns 404', async ({ page }) => {
-    const response = await page.goto('/work/nonexistent-work-item-xyz');
-    expect(response!.status()).toBe(404);
+  test('a tap moves the sphere', async ({ page }) => {
+    await page.goto('/work/invertible-flows/');
+    await page.getByLabel('Position').tap({ position: { x: 20, y: 22 } });
+    await expect(page.locator('[data-out="x"]')).toContainText('−');
   });
 });

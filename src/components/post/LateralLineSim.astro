@@ -52,12 +52,19 @@ const sliders = [
     <div slot="aside" class="controls">
       {
         sliders.map((s) => (
-          <label>
+          <label for={`sim-${s.id}`}>
             <span>
               <span>{s.name}</span>
               <output data-out={s.id} />
             </span>
-            <input type="range" name={s.id} min={s.min} max={s.max} value={s.value} />
+            <input
+              type="range"
+              id={`sim-${s.id}`}
+              name={s.id}
+              min={s.min}
+              max={s.max}
+              value={s.value}
+            />
           </label>
         ))
       }
