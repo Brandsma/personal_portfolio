@@ -35,7 +35,7 @@ This adjustment follows strict rules. Water is treated as incompressible, the fl
 
 In three dimensions around the moving sphere, streamlines wrap around the object, squeeze together near its widest section, and spread apart elsewhere. These streamlines carry information: density indicates flow speed, direction indicates motion, and the overall pattern relates to object size.
 
-> ⚡ **Key Insight**: Fish infer nearby objects from changes in local flow patterns measured by the lateral line.
+> **Key Insight**: Fish infer nearby objects from changes in local flow patterns measured by the lateral line.
 
 When the sphere moves through the pool, it creates patterns governed by mathematical laws. A central concept is the **[velocity potential](https://en.wikipedia.org/wiki/Velocity_potential)**, a scalar function φ(x,y,z) that describes the flow around the sphere.
 
@@ -143,7 +143,7 @@ $$
 
 A small, fast sphere close to the sensors (small $a$, large $\lVert\vec{W}\rVert$, small $d$) might create exactly the same signal as a large, slow sphere further away (large a, small $\lVert\vec{W}\rVert$, large $d$). This is the fundamental ambiguity that makes inverse problems so challenging.
 
-> ⚠️ **The Fundamental Challenge**: Inverse problems are like trying to figure out what someone looks like from their shadow. Multiple different shapes can cast very similar shadows, especially when the shadow is blurry or distorted.
+> **The Fundamental Challenge**: Inverse problems are like trying to figure out what someone looks like from their shadow. Multiple different shapes can cast very similar shadows, especially when the shadow is blurry or distorted.
 
 ![ill-posed-forward-v-backward.png](../../assets/ill-posed-forward-v-backward.png)
 
@@ -218,7 +218,7 @@ def coupling_layer_inverse(y1, y2, scale_net, translation_net):
     return x1, x2
 ```
 
-> 🔄 **Invertibility**: Half of the input passes through unchanged while the other half undergoes a designed transformation. Because the transformation is known, the inverse can be computed exactly.
+> **Invertibility**: Half of the input passes through unchanged while the other half undergoes a designed transformation. Because the transformation is known, the inverse can be computed exactly.
 
 Half of the input passes through unchanged, while the other half undergoes an [affine transformation](https://en.wikipedia.org/wiki/Affine_transformation) (scaling and translation) based on the unchanged half. Because affine transformations are easily invertible, we can always recover the original input exactly.
 
@@ -321,7 +321,7 @@ def physics_loss(x, y, v_x, v_y, W_x, W_y):
     return tf.reduce_mean(tf.square(residual))
 ```
 
-> 🧠 **Physics as Teacher**: The network learns from examples and from the governing physical laws.
+> **Physics as Teacher**: The network learns from examples and from the governing physical laws.
 
 The network is trained to fit data while respecting fluid-dynamics constraints.
 
@@ -435,7 +435,7 @@ $$
 
 The data fitting term tries to match noisy observations, while the physics term enforces clean mathematical relationships. When noise is large, these objectives conflict because the noisy data no longer satisfies the physical constraints. The optimization process then balances two competing targets, which can lead to weaker solutions.
 
-> ⚖️ **The Physics-Noise Trade-off**: With cleaner data, physics constraints improve training. With noisier data, those constraints can reduce fit quality.
+> **The Physics-Noise Trade-off**: With cleaner data, physics constraints improve training. With noisier data, those constraints can reduce fit quality.
 
 This can be seen mathematically. If our true signal follows the physics constraint $f(x,y) = 0$, but our noisy measurements satisfy $f(x,y) = \epsilon$ where $\epsilon$ is the noise contribution, then enforcing $f(x,y) = 0$ actually pulls us away from the best fit to the noisy data.
 
